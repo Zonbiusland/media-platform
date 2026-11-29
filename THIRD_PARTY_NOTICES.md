@@ -1,6 +1,6 @@
 # Avisos de Componentes de Terceros y Licencias Libres (Third-Party Notices)
 
-**Media Platform v1.0.1 (Studio Master — Dragon Forge)**  
+**Media Platform v1.2.0 (Studio Master — Dragon Forge)**  
 Copyright (C) 2026 Media Platform Authors & Contributors  
 Repositorio oficial: https://github.com/Zonbiusland/media-platform  
 

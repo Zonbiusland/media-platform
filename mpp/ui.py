@@ -156,7 +156,7 @@ class SelectionDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    APP_VERSION = "1.0.1"
+    APP_VERSION = "1.2.0"
 
     PAGE_META_KEYS = [
         ("capture", "nav.capture", "nav.capture_desc"),

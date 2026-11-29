@@ -389,9 +389,10 @@ class TranscriptWorker(ManagedWorker):
 
 
 class _DownloadYtdlpLogger(_YtdlpSilentLogger):
-    """Captura mensajes clave de yt-dlp (ej. 'has already been downloaded') manteniendo el modo silencioso."""
-    def __init__(self, on_message=None):
+    """Captura mensajes y avisos clave de yt-dlp manteniendo el modo silencioso."""
+    def __init__(self, on_message=None, on_warning=None):
         self._on_message = on_message
+        self._on_warning = on_warning
 
     def debug(self, msg):
         if self._on_message:
@@ -400,6 +401,10 @@ class _DownloadYtdlpLogger(_YtdlpSilentLogger):
     def info(self, msg):
         if self._on_message:
             self._on_message(str(msg or ""))
+
+    def warning(self, msg):
+        if self._on_warning:
+            self._on_warning(str(msg or ""))
 
 
 class DownloadWorker(ManagedWorker):
@@ -523,6 +528,20 @@ class DownloadWorker(ManagedWorker):
     @staticmethod
     def _is_ytdlp_extractor_error(err_text: str) -> bool:
         low = str(err_text or "").lower()
+        non_extractor_tokens = (
+            "not a bot",
+            "sign in to confirm",
+            "exporting-youtube-cookies",
+            "use --cookies",
+            "failed to load cookies",
+            "netscape format cookies file",
+            "cookies are no longer valid",
+            "private video",
+            "age-restricted",
+            "no video formats found",
+        )
+        if any(tok in low for tok in non_extractor_tokens):
+            return False
         indicators = (
             "http error 403",
             "403: forbidden",
@@ -530,7 +549,7 @@ class DownloadWorker(ManagedWorker):
             "sabr",
             "signature extraction",
             "unable to extract",
-            "extractor",
+            "extractorerror",
             "please report this issue on",
         )
         return any(tok in low for tok in indicators)
@@ -538,6 +557,22 @@ class DownloadWorker(ManagedWorker):
     def _on_ytdlp_log(self, msg: str):
         if "has already been downloaded" in str(msg or "").lower():
             self._already_downloaded_on_disk = True
+
+    def _on_ytdlp_warning(self, msg: str):
+        text = str(msg or "").strip()
+        low = text.lower()
+        if any(
+            k in low
+            for k in (
+                "cookies are no longer valid",
+                "rotated",
+                "javascript runtime",
+                "challenge solver",
+                "remote component",
+                "skipping client",
+            )
+        ):
+            self._emit_log(f"[yt-dlp] {text}")
 
     @staticmethod
     def build_ytdlp_cli_args(config: dict) -> list[str]:
@@ -589,9 +624,9 @@ class DownloadWorker(ManagedWorker):
             "postprocessor_hooks": [self.postprocessor_hook],
             "color": "no_color",
             "quiet": True,
-            "no_warnings": True,
+            "no_warnings": False,
             "nocheckcertificate": False,
-            "logger": _DownloadYtdlpLogger(self._on_ytdlp_log),
+            "logger": _DownloadYtdlpLogger(self._on_ytdlp_log, self._on_ytdlp_warning),
         }
 
         if self.config.get("skip_duplicates") and not force_overwrite:
@@ -604,6 +639,23 @@ class DownloadWorker(ManagedWorker):
             base_ydl_opts["ratelimit"] = self.config["speed_limit_kb"] * 1024
 
         ydl_opts = build_ydl_opts(self.config, url=clean_url, base_opts=base_ydl_opts)
+
+        if ydl_opts.get("cookiefile"):
+            raw_cf = str(self.config.get("cookies_file") or self.config.get("cookie_file") or ydl_opts["cookiefile"])
+            cf_name = os.path.basename(raw_cf)
+            ck_info = CookieHelper.inspect_cookies_file(raw_cf)
+            if is_youtube_url(clean_url):
+                if ck_info.get("yt_auth_ok"):
+                    bom_note = " (BOM UTF-8 limpiado automáticamente)" if ck_info.get("has_bom") else ""
+                    self._emit_log(f"[Cookies] Usando cookies.txt: {cf_name} ({ck_info['cookie_count']} cookies, sesión YouTube detectada){bom_note}")
+                elif ck_info.get("yt_auth_expired"):
+                    self._emit_log(f"[Cookies] Aviso: {cf_name} tiene cookies de sesión de YouTube caducadas (LOGIN_INFO/SAPISID). Exporta un cookies.txt nuevo.")
+                elif not ck_info.get("valid_netscape"):
+                    self._emit_log(f"[Cookies] Aviso: {cf_name} no parece tener formato Netscape válido.")
+                else:
+                    self._emit_log(f"[Cookies] Aviso: {cf_name} no contiene sesión iniciada de YouTube (faltan LOGIN_INFO/SAPISID).")
+        elif ydl_opts.get("cookiesfrombrowser"):
+            self._emit_log(f"[Cookies] Usando navegador: {ydl_opts['cookiesfrombrowser'][0]}")
 
         postprocessors = []
         fmt_choice = str(self.config["quality"])
@@ -837,7 +889,7 @@ class DownloadWorker(ManagedWorker):
 
                     cues, sub_info = SmartSponsorDetector.fetch_cues_with_ytdlp(
                         clean_url,
-                        cookies_browser=self.config.get("cookies_browser", "Ninguno"),
+                        cookies_browser=self.config.get("cookies_browser", ""),
                         cookies_file=self.config.get("cookies_file", ""),
                         ffmpeg_path=self.ffmpeg_path,
                         proxy=self.config.get("proxy", ""),

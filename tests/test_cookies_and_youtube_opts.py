@@ -302,3 +302,73 @@ class TestPortableInternalPathAndDiagnostics:
         )
         assert "cookies del navegador" in causa_ck.lower()
         assert "cookies.txt" in sol_ck.lower()
+
+    def test_youtube_antibot_error_not_misdiagnosed_as_browser_cookie_or_extractor_bug(self, tmp_path, monkeypatch):
+        portable_dir = tmp_path / "portable_data"
+        portable_dir.mkdir(parents=True, exist_ok=True)
+        cfile = tmp_path / "www.youtube.com_cookies.txt"
+        cfile.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+        (portable_dir / "settings.json").write_text(
+            json.dumps({"cookies_browser": "", "cookies_file": str(cfile)}),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(core_mod, "get_portable_data_dir", lambda: str(portable_dir))
+
+        yt_bot_err = (
+            "ERROR: [youtube] DT9WhHNnl6g: Sign in to confirm you’re not a bot. "
+            "Use --cookies-from-browser or --cookies for the authentication. "
+            "See https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp for how to manually pass cookies. "
+            "Also see https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies"
+        )
+
+        # 1. No debe disparar auto-update por contener 'wiki/Extractors'
+        assert DownloadWorker._is_ytdlp_extractor_error(yt_bot_err) is False
+
+        # 2. No debe reportar falsamente 'cookies del navegador'
+        causa, sol = DiagnosticEngine.analyze_error(yt_bot_err)
+        assert "navegador (bloqueado o cifrado" not in causa.lower()
+        assert "anti-bot" in causa.lower()
+        assert "cookies.txt" in causa.lower()
+        assert "login_info" in sol.lower() or "caducado" in sol.lower()
+
+    def test_bom_cookiefile_is_sanitized_for_ytdlp_and_auth_inspected(self, tmp_path, monkeypatch):
+        from yt_dlp.cookies import YoutubeDLCookieJar
+
+        portable_dir = tmp_path / "portable_data"
+        portable_dir.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(core_mod, "get_portable_data_dir", lambda: str(portable_dir))
+
+        bom_file = tmp_path / "www.youtube.com_cookies.txt"
+        bom_file.write_bytes(
+            b"\xef\xbb\xbf# Netscape HTTP Cookie File\n"
+            b".youtube.com\tTRUE\t/\tTRUE\t2147483647\tLOGIN_INFO\tdummy_login\n"
+            b".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\tdummy_sapisid\n"
+        )
+
+        info = CookieHelper.inspect_cookies_file(str(bom_file))
+        assert info["exists"] is True
+        assert info["has_bom"] is True
+        assert info["valid_netscape"] is True
+        assert info["yt_auth_ok"] is True
+
+        opts = build_ydl_opts(
+            {"cookies_file": str(bom_file), "cookies_browser": ""},
+            url="https://www.youtube.com/watch?v=DT9WhHNnl6g",
+        )
+        assert "cookiesfrombrowser" not in opts
+        jar = YoutubeDLCookieJar(opts["cookiefile"])
+        jar.load()
+        assert len(jar) == 2
+
+    def test_safe_youtubedl_does_not_silently_drop_invalid_explicit_cookiefile(self, tmp_path):
+        bad_file = tmp_path / "not_netscape.txt"
+        bad_file.write_text('{"invalid": "json instead of netscape"}\n', encoding="utf-8")
+
+        ydl = core_mod.SafeYoutubeDL({"cookiefile": str(bad_file)})
+        assert ydl.params.get("cookiefile") == str(bad_file)
+        with pytest.raises(Exception) as exc_info:
+            _ = ydl.cookiejar
+        causa, _sol = DiagnosticEngine.analyze_error(str(exc_info.value))
+        assert "cookies.txt" in causa.lower()
+        assert "netscape" in causa.lower()
+

@@ -1422,12 +1422,30 @@ class DiagnosticEngine:
                 "FFmpeg encontró un error durante el posprocesado o conversión.",
                 f"Detalle de FFmpeg: {str(error_str)[:240]}"
             )
-        if any(k in err for k in ("cookie", "dpapi", "keyring", "secretstorage", "kwallet")) and any(
-            k in err for k in ("permission denied", "locked", "failed to decrypt", "could not find", "could not copy", "sign in", "403")
+        is_yt_bot_or_auth_hint = (
+            "not a bot" in err
+            or "sign in to confirm" in err
+            or "use --cookies-from-browser or --cookies" in err
+            or "exporting-youtube-cookies" in err
+            or "cookies are no longer valid" in err
+        )
+        if not is_yt_bot_or_auth_hint and any(
+            k in err for k in ("cookie", "dpapi", "keyring", "secretstorage", "kwallet")
+        ) and any(
+            k in err for k in (
+                "permission denied", "locked", "failed to decrypt",
+                "could not find", "could not copy", "cookie database"
+            )
         ):
             return (
                 "No se pudieron leer las cookies del navegador (bloqueado o cifrado por el sistema).",
                 "Usa un archivo 'cookies.txt' exportado en 'Ajustes y Red', usa Firefox o cierra el navegador."
+            )
+        if any(k in err for k in ("failed to load cookies", "netscape format cookies file", "must be netscape formatted", "cookieloaderror")):
+            return (
+                "No se pudo cargar el archivo 'cookies.txt' configurado (formato Netscape inválido o archivo ilegible).",
+                "Exporta de nuevo las cookies en formato Netscape (.txt) con una extensión como 'Get cookies.txt LOCALLY' "
+                "y selecciónalo en 'Ajustes y Red'."
             )
         if "no video formats found" in err:
             return (
@@ -1435,15 +1453,28 @@ class DiagnosticEngine:
                 "Verifica que tengas Deno (o deno.exe portable en la carpeta '_internal/') o Node.js instalado para descifrar firmas EJS, "
                 "y comprueba si tu archivo 'cookies.txt' ha caducado y necesita exportarse de nuevo."
             )
+        if is_yt_bot_or_auth_hint:
+            has_cfile = bool(CookieHelper.get_configured_cookies_file())
+            if has_cfile:
+                return (
+                    "YouTube rechazó la sesión con bloqueo anti-bot ('Sign in to confirm you're not a bot') pese a tener 'cookies.txt' configurado.",
+                    "Las cookies de tu archivo 'cookies.txt' han caducado, fueron rotadas por el navegador o no incluyen sesión activa (LOGIN_INFO/SAPISID). "
+                    "Abre una ventana privada/incógnito, inicia sesión en YouTube, exporta un nuevo 'cookies.txt' y cierra esa ventana privada sin cerrar sesión."
+                )
+            return (
+                "YouTube exige verificación anti-bot o sesión iniciada ('Sign in to confirm you're not a bot').",
+                "Importa un archivo 'cookies.txt' reciente en formato Netscape en 'Ajustes y Red' "
+                "(exportado desde una ventana privada con sesión iniciada en YouTube)."
+            )
         if "429" in err or "too many requests" in err:
             return (
                 "El servidor ha limitado temporalmente las peticiones (Error HTTP 429).",
                 "Configura un archivo 'cookies.txt' o selecciona Firefox en 'Ajustes y Red -> Cookies'."
             )
-        if "sign in" in err or "private" in err or "403" in err or "not a bot" in err:
+        if "sign in" in err or "private" in err or "403" in err:
             return (
-                "El vídeo requiere iniciar sesión, verificación anti-bot, es privado o tiene restricción de edad.",
-                "Selecciona un navegador con sesión iniciada o importa un archivo 'cookies.txt' en 'Ajustes y Red'."
+                "El vídeo requiere iniciar sesión, es privado, tiene restricción de edad o fue bloqueado (HTTP 403).",
+                "Importa un archivo 'cookies.txt' válido y reciente en 'Ajustes y Red'."
             )
         if "no space left on device" in err or "disk full" in err:
             return (
@@ -1611,10 +1642,18 @@ class MetricTile(QFrame):
 
 class CookieHelper:
     NONE_BROWSER_VALUES = NONE_COOKIES_BROWSER_VALUES
+    MAX_COOKIE_FILE_BYTES = 5 * 1024 * 1024
 
     @classmethod
     def normalize_browser(cls, value) -> str:
         return normalize_cookies_browser(value)
+
+    @classmethod
+    def clean_cookie_path(cls, raw_path: str) -> str:
+        p = str(raw_path or "").strip().strip('"').strip("'").strip()
+        if not p:
+            return ""
+        return os.path.expanduser(p)
 
     @classmethod
     def get_configured_cookies_file(cls) -> str:
@@ -1623,12 +1662,111 @@ class CookieHelper:
             if os.path.isfile(sm_path):
                 with open(sm_path, "r", encoding="utf-8", errors="ignore") as f:
                     s_cfg = json.load(f)
-                cfile = str(s_cfg.get("cookies_file") or s_cfg.get("cookie_file") or "").strip()
+                cfile = cls.clean_cookie_path(s_cfg.get("cookies_file") or s_cfg.get("cookie_file") or "")
                 if cfile and os.path.isfile(cfile):
                     return cfile
         except Exception:
             pass
         return ""
+
+    @classmethod
+    def prepare_cookiefile_for_ytdlp(cls, filepath: str) -> str:
+        """
+        Devuelve una ruta lista para yt-dlp. Si el archivo cookies.txt empieza con BOM UTF-8
+        (lo que provoca LoadError en YoutubeDLCookieJar), genera una copia limpia sin BOM en
+        portable_data/temp/.
+        """
+        clean_p = cls.clean_cookie_path(filepath)
+        if not clean_p or not os.path.isfile(clean_p):
+            return ""
+        try:
+            with open(clean_p, "rb") as f:
+                prefix = f.read(3)
+            if prefix == b"\xef\xbb\xbf":
+                raw = open(clean_p, "rb").read(cls.MAX_COOKIE_FILE_BYTES)
+                cleaned = raw[3:] if raw.startswith(b"\xef\xbb\xbf") else raw
+                tmp_dir = setup_isolated_temp_dir()
+                dst = os.path.join(tmp_dir, "cookies_sanitized.txt")
+                with open(dst, "wb") as out_f:
+                    out_f.write(cleaned)
+                return dst
+        except Exception:
+            pass
+        return clean_p
+
+    @classmethod
+    def inspect_cookies_file(cls, filepath: str) -> dict:
+        """Inspecciona de forma segura un cookies.txt Netscape sin exponer los valores de las cookies."""
+        clean_p = cls.clean_cookie_path(filepath)
+        result = {
+            "exists": False,
+            "has_bom": False,
+            "valid_netscape": False,
+            "cookie_count": 0,
+            "has_yt_login_info": False,
+            "has_yt_sapisid": False,
+            "yt_auth_expired": False,
+            "yt_auth_ok": False,
+        }
+        if not clean_p or not os.path.isfile(clean_p):
+            return result
+        result["exists"] = True
+        try:
+            with open(clean_p, "rb") as fb:
+                raw = fb.read(cls.MAX_COOKIE_FILE_BYTES)
+            if raw.startswith(b"\xef\xbb\xbf"):
+                result["has_bom"] = True
+                raw = raw[3:]
+            text = raw.decode("utf-8", errors="replace")
+            now_ts = time.time()
+            has_header = False
+            sapisid_names = {"SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"}
+            for idx, line in enumerate(text.splitlines()):
+                s = line.strip()
+                if not s:
+                    continue
+                if idx == 0 and ("netscape" in s.lower() or "http cookie file" in s.lower()):
+                    has_header = True
+                    continue
+                if s.startswith("#HttpOnly_"):
+                    s = s[len("#HttpOnly_"):]
+                elif s.startswith("#"):
+                    if "netscape" in s.lower() or "http cookie file" in s.lower():
+                        has_header = True
+                    continue
+                parts = s.split("\t")
+                if len(parts) < 7:
+                    continue
+                result["cookie_count"] += 1
+                domain = parts[0].strip().lower()
+                exp_raw = parts[4].strip()
+                cname = parts[5].strip()
+                cval = parts[6].strip()
+                if not cval:
+                    continue
+                if domain == "youtube.com" or domain.endswith(".youtube.com"):
+                    is_expired = False
+                    try:
+                        exp_ts = float(exp_raw)
+                        if exp_ts > 0 and exp_ts < now_ts:
+                            is_expired = True
+                    except Exception:
+                        pass
+                    if cname == "LOGIN_INFO":
+                        if is_expired:
+                            result["yt_auth_expired"] = True
+                        else:
+                            result["has_yt_login_info"] = True
+                    elif cname in sapisid_names:
+                        if is_expired:
+                            result["yt_auth_expired"] = True
+                        else:
+                            result["has_yt_sapisid"] = True
+            result["valid_netscape"] = bool(has_header or result["cookie_count"] > 0)
+            result["yt_auth_ok"] = bool(result["has_yt_login_info"] and result["has_yt_sapisid"])
+        except Exception:
+            pass
+        return result
 
     @classmethod
     def apply_cookies(
@@ -1639,13 +1777,13 @@ class CookieHelper:
         *,
         fallback_to_settings: bool = False
     ) -> str:
-        cookie_file = str(cookies_file or "").strip()
+        cookie_file = cls.clean_cookie_path(cookies_file)
         if not cookie_file and fallback_to_settings:
             cookie_file = cls.get_configured_cookies_file()
         browser = cls.normalize_browser(cookies_browser)
 
         if cookie_file and os.path.isfile(cookie_file):
-            ydl_opts["cookiefile"] = cookie_file
+            ydl_opts["cookiefile"] = cls.prepare_cookiefile_for_ytdlp(cookie_file)
             ydl_opts.pop("cookiesfrombrowser", None)
             return "file"
         if browser and browser not in cls.NONE_BROWSER_VALUES:
@@ -1730,12 +1868,12 @@ def build_ydl_opts(
             ydl_opts["proxy"] = clean_px
 
     if include_cookies:
-        cookie_file = str(cfg.get("cookies_file") or cfg.get("cookie_file") or "").strip()
+        cookie_file = CookieHelper.clean_cookie_path(cfg.get("cookies_file") or cfg.get("cookie_file") or "")
         raw_browser = cfg.get("cookies_browser") if "cookies_browser" in cfg else cfg.get("browser", "")
         browser = str(raw_browser or "").strip().lower()
 
         if cookie_file and os.path.isfile(cookie_file):
-            ydl_opts["cookiefile"] = cookie_file
+            ydl_opts["cookiefile"] = CookieHelper.prepare_cookiefile_for_ytdlp(cookie_file)
             ydl_opts.pop("cookiesfrombrowser", None)
         elif browser and browser not in ("ninguno", "none", "desactivado", "disabled", ""):
             ydl_opts["cookiesfrombrowser"] = (browser,)
@@ -1764,7 +1902,8 @@ _OrigYoutubeDL = yt_dlp.YoutubeDL
 
 class SafeYoutubeDL(_OrigYoutubeDL):
     COOKIE_ERR_TOKENS = (
-        "cookie", "permission denied", "locked", "dpapi",
+        "could not copy", "could not find", "cookie database",
+        "permission denied", "locked", "dpapi",
         "keyring", "secretstorage", "kwallet", "failed to decrypt"
     )
 
@@ -1777,9 +1916,9 @@ class SafeYoutubeDL(_OrigYoutubeDL):
         opts.setdefault("color", "no_color")
         opts.setdefault("cachedir", False)
 
-        cfile = str(opts.get("cookiefile") or "").strip()
+        cfile = CookieHelper.clean_cookie_path(opts.get("cookiefile") or "")
         if cfile and os.path.isfile(cfile):
-            opts["cookiefile"] = cfile
+            opts["cookiefile"] = CookieHelper.prepare_cookiefile_for_ytdlp(cfile)
             opts.pop("cookiesfrombrowser", None)
         else:
             opts.pop("cookiefile", None)
@@ -1794,11 +1933,15 @@ class SafeYoutubeDL(_OrigYoutubeDL):
         try:
             super().__init__(opts, auto_init=auto_init)
         except Exception as e:
-            self._cookie_fallback_error = str(e)
-            opts.pop("cookiesfrombrowser", None)
-            opts.pop("cookiefile", None)
-            self._raw_init_opts = dict(opts)
-            super().__init__(opts, auto_init=auto_init)
+            # Solo degradar si el fallo ocurrió al leer cookies del navegador;
+            # si falló un cookies.txt explícito, propagar el error real al diagnóstico.
+            if "cookiesfrombrowser" in opts and "cookiefile" not in opts:
+                self._cookie_fallback_error = str(e)
+                opts.pop("cookiesfrombrowser", None)
+                self._raw_init_opts = dict(opts)
+                super().__init__(opts, auto_init=auto_init)
+            else:
+                raise
 
     def extract_info(self, url, *args, **kwargs):
         try:
