@@ -44,7 +44,7 @@ jobs:
           pytest -v
 
   build-windows:
-    name: Compilar Portable Windows x64 (PyInstaller + FFmpeg)
+    name: Compilar Portable Windows x64 (PyInstaller + FFmpeg + Deno)
     needs: test
     runs-on: windows-latest
     permissions:
@@ -80,6 +80,24 @@ jobs:
           Copy-Item $binDir.FullName -Destination "portable_data/bin/ffmpeg.exe" -Force
           Copy-Item (Join-Path $binDir.DirectoryName "ffprobe.exe") -Destination "portable_data/bin/ffprobe.exe" -Force
 
+      - name: Descargar y verificar runtime JS oficial Deno para Windows x64 (MIT)
+        shell: pwsh
+        run: |
+          $denoZipUrl = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
+          $denoShaUrl = "$denoZipUrl.sha256sum"
+          Invoke-WebRequest -Uri $denoZipUrl -OutFile "deno.zip"
+          Invoke-WebRequest -Uri $denoShaUrl -OutFile "deno.zip.sha256sum"
+          $expectedMatch = [regex]::Match((Get-Content "deno.zip.sha256sum" -Raw), '([0-9A-Fa-f]{64})')
+          if (-not $expectedMatch.Success) { throw "No se pudo leer el hash SHA-256 oficial de Deno." }
+          $expectedHash = $expectedMatch.Groups[1].Value.ToLower()
+          $actualHash = (Get-FileHash "deno.zip" -Algorithm SHA256).Hash.ToLower()
+          if ($actualHash -ne $expectedHash) { throw "Fallo de verificación SHA-256 de Deno: $actualHash != $expectedHash" }
+          Expand-Archive -Path "deno.zip" -DestinationPath "deno_extracted" -Force
+          $denoBin = Get-ChildItem -Path "deno_extracted" -Recurse -Filter "deno.exe" | Select-Object -First 1
+          if (-not $denoBin) { throw "No se encontró deno.exe en el paquete descargado." }
+          Copy-Item $denoBin.FullName -Destination "deno.exe" -Force
+          Copy-Item $denoBin.FullName -Destination "portable_data/bin/deno.exe" -Force
+
       - name: Compilar ejecutable portable con PyInstaller
         shell: pwsh
         run: |
@@ -88,12 +106,14 @@ jobs:
             --icon "icono.ico" `
             --hidden-import PySide6.QtSvg `
             --collect-data certifi `
+            --collect-all yt_dlp_ejs `
             --add-data "icono.ico;." `
             --add-data "locales;locales" `
             --add-data "mpp;mpp" `
             --add-data "mpp/assets;mpp/assets" `
             --add-binary "ffmpeg.exe;." `
             --add-binary "ffprobe.exe;." `
+            --add-binary "deno.exe;." `
             descargador_definitivo.pyw
 
           New-Item -ItemType Directory -Force -Path "dist/MediaPlatform/portable_data/bin" | Out-Null
@@ -101,6 +121,7 @@ jobs:
           Copy-Item "locales/*.json" -Destination "dist/MediaPlatform/locales/" -Force
           Copy-Item "ffmpeg.exe" -Destination "dist/MediaPlatform/portable_data/bin/ffmpeg.exe" -Force
           Copy-Item "ffprobe.exe" -Destination "dist/MediaPlatform/portable_data/bin/ffprobe.exe" -Force
+          Copy-Item "deno.exe" -Destination "dist/MediaPlatform/portable_data/bin/deno.exe" -Force
           Copy-Item "portable_data/settings.example.json" -Destination "dist/MediaPlatform/portable_data/settings.example.json" -Force
           Copy-Item "icono.ico" -Destination "dist/MediaPlatform/icono.ico" -Force
           Copy-Item "LICENSE" -Destination "dist/MediaPlatform/LICENSE" -Force
@@ -135,7 +156,7 @@ jobs:
             windows-sha256.txt
 
   build-linux:
-    name: Compilar Portable Linux x64 (PyInstaller + FFmpeg)
+    name: Compilar Portable Linux x64 (PyInstaller + FFmpeg + Deno)
     needs: test
     runs-on: ubuntu-22.04
     permissions:
@@ -155,7 +176,7 @@ jobs:
       - name: Instalar dependencias de sistema para PySide6
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl xz-utils libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3
+          sudo apt-get install -y curl xz-utils unzip libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3
 
       - name: Instalar dependencias y PyInstaller
         run: |
@@ -169,16 +190,31 @@ jobs:
           tar -xJf ffmpeg-linux64.tar.xz -C ffmpeg_static --strip-components=1
           test -x ffmpeg_static/bin/ffmpeg && test -x ffmpeg_static/bin/ffprobe
 
+      - name: Descargar y verificar runtime JS oficial Deno para Linux x64 (MIT)
+        run: |
+          DENO_ZIP_URL="https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip"
+          curl -fsSL "$DENO_ZIP_URL" -o deno-linux64.zip
+          curl -fsSL "${DENO_ZIP_URL}.sha256sum" -o deno-linux64.zip.sha256sum
+          EXPECTED_DENO_SHA=$(grep -Eo '[0-9a-fA-F]{64}' deno-linux64.zip.sha256sum | head -n 1 | tr '[:upper:]' '[:lower:]')
+          ACTUAL_DENO_SHA=$(sha256sum deno-linux64.zip | awk '{print $1}' | tr '[:upper:]' '[:lower:]')
+          test -n "$EXPECTED_DENO_SHA" && test "$ACTUAL_DENO_SHA" = "$EXPECTED_DENO_SHA"
+          mkdir -p deno_bin
+          unzip -o deno-linux64.zip -d deno_bin
+          chmod +x deno_bin/deno
+          test -x deno_bin/deno
+
       - name: Compilar paquete portable con PyInstaller
         run: |
           pyinstaller --noconfirm --clean --noconsole --onedir \
             --name "MediaPlatform" \
             --hidden-import PySide6.QtSvg \
             --collect-data certifi \
+            --collect-all yt_dlp_ejs \
             --add-data "icono.ico:." \
             --add-data "locales:locales" \
             --add-data "mpp:mpp" \
             --add-data "mpp/assets:mpp/assets" \
+            --add-binary "deno_bin/deno:." \
             descargador_definitivo.pyw
 
           mkdir -p dist/MediaPlatform/portable_data/bin
@@ -186,7 +222,8 @@ jobs:
           cp locales/*.json dist/MediaPlatform/locales/
           cp ffmpeg_static/bin/ffmpeg dist/MediaPlatform/portable_data/bin/ffmpeg
           cp ffmpeg_static/bin/ffprobe dist/MediaPlatform/portable_data/bin/ffprobe
-          chmod +x dist/MediaPlatform/portable_data/bin/ffmpeg dist/MediaPlatform/portable_data/bin/ffprobe
+          cp deno_bin/deno dist/MediaPlatform/portable_data/bin/deno
+          chmod +x dist/MediaPlatform/portable_data/bin/ffmpeg dist/MediaPlatform/portable_data/bin/ffprobe dist/MediaPlatform/portable_data/bin/deno
           cp portable_data/settings.example.json dist/MediaPlatform/portable_data/settings.example.json
           cp icono.ico dist/MediaPlatform/icono.ico
           cp LICENSE dist/MediaPlatform/LICENSE
