@@ -37,8 +37,9 @@ def _bootstrap_ssl_certificates() -> str:
 
 _bootstrap_ssl_certificates()
 
-# Activar ruta de plugins antes de cargar motores
-from mpp.core import EngineHotSwapManager
+# Activar ruta de binarios portables (_internal/ para ffmpeg/deno) y plugins antes de cargar motores
+from mpp.core import EngineHotSwapManager, configure_portable_binary_paths
+configure_portable_binary_paths()
 EngineHotSwapManager.activate_plugins_path()
 
 # Exportar todos los símbolos para compatibilidad total con tests y herramientas

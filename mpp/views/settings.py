@@ -115,7 +115,9 @@ def build_settings_view(win) -> QScrollArea:
     ngrid.addWidget(win.lbl_ckb_setting, 3, 0)
     win.combo_cookies = QComboBox()
     win.combo_cookies.setMinimumHeight(34)
-    win.combo_cookies.addItems(["Ninguno", "Firefox", "Edge", "Chrome", "Brave", "Opera"])
+    win.combo_cookies.addItem("Ninguno", "")
+    for _browser_name in ("Firefox", "Edge", "Chrome", "Brave", "Opera"):
+        win.combo_cookies.addItem(_browser_name, _browser_name.lower())
     ngrid.addWidget(win.combo_cookies, 3, 1)
 
     cf_row_widget = QWidget(win.net_card)
@@ -133,10 +135,31 @@ def build_settings_view(win) -> QScrollArea:
     win.btn_clear_cf = QPushButton(tr("settings.btn_clear"))
     win.btn_clear_cf.setMinimumHeight(34)
 
+    def _sync_cookies_controls_state():
+        cfile = win.ux_cookies_file_edit.text().strip()
+        has_valid_file = bool(cfile and os.path.isfile(cfile))
+        win.combo_cookies.setEnabled(not has_valid_file)
+        win.combo_cookies.setToolTip(
+            tr("settings.cookies_browser_disabled_tip")
+            if has_valid_file else tr("settings.cookies_browser_enabled_tip")
+        )
+
+    win._sync_cookies_controls_state = _sync_cookies_controls_state
+
+    def _save_cb(_idx: int = -1):
+        raw_b = win.combo_cookies.currentData()
+        if raw_b is None:
+            raw_b = win.combo_cookies.currentText()
+        win.settings.save({"cookies_browser": normalize_cookies_browser(raw_b)})
+
     def _save_cf(path_str: str):
         clean_p = path_str.strip()
-        win.ux_cookies_file_edit.setText(clean_p)
+        if win.ux_cookies_file_edit.text() != clean_p:
+            win.ux_cookies_file_edit.blockSignals(True)
+            win.ux_cookies_file_edit.setText(clean_p)
+            win.ux_cookies_file_edit.blockSignals(False)
         win.settings.save({"cookies_file": clean_p})
+        _sync_cookies_controls_state()
 
     def _browse_cf():
         fpath, _ = QFileDialog.getOpenFileName(
@@ -145,9 +168,12 @@ def build_settings_view(win) -> QScrollArea:
         if fpath:
             _save_cf(fpath)
 
+    win.combo_cookies.currentIndexChanged.connect(_save_cb)
     win.btn_browse_cf.clicked.connect(_browse_cf)
     win.btn_clear_cf.clicked.connect(lambda: _save_cf(""))
+    win.ux_cookies_file_edit.textChanged.connect(lambda _t: _sync_cookies_controls_state())
     win.ux_cookies_file_edit.editingFinished.connect(lambda: _save_cf(win.ux_cookies_file_edit.text()))
+    _sync_cookies_controls_state()
 
     cf_row_lay.addWidget(win.lbl_cf_setting)
     cf_row_lay.addWidget(win.ux_cookies_file_edit, 1)

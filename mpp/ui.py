@@ -556,6 +556,8 @@ class MainWindow(QMainWindow):
             self.lbl_cf_setting.setText(tr("settings.lbl_cookies_file"))
             self.btn_browse_cf.setText(tr("ffmpeg.btn_browse"))
             self.btn_clear_cf.setText(tr("settings.btn_clear"))
+            if hasattr(self, "_sync_cookies_controls_state") and callable(self._sync_cookies_controls_state):
+                self._sync_cookies_controls_state()
             self.priv_card.set_texts(tr("settings.priv_title"))
             self.chk_privacy.setText(tr("settings.chk_privacy"))
 
@@ -969,9 +971,19 @@ class MainWindow(QMainWindow):
         self.chk_playlist.setChecked(bool(d.get("allow_playlist", False)))
         self.spin_speed.setValue(int(d.get("speed_limit_kb", 0)))
         self.input_proxy.setText(d.get("proxy", ""))
-        self.combo_cookies.setCurrentText(d.get("cookies_browser", "Ninguno"))
+        saved_browser = normalize_cookies_browser(d.get("cookies_browser"))
+        self.combo_cookies.blockSignals(True)
+        idx_cb = self.combo_cookies.findData(saved_browser)
+        if idx_cb < 0 and saved_browser:
+            idx_cb = self.combo_cookies.findText(saved_browser, Qt.MatchFixedString)
+        self.combo_cookies.setCurrentIndex(idx_cb if idx_cb >= 0 else 0)
+        self.combo_cookies.blockSignals(False)
         if hasattr(self, "ux_cookies_file_edit") and self.ux_cookies_file_edit is not None:
-            self.ux_cookies_file_edit.setText(str(d.get("cookies_file", "")))
+            self.ux_cookies_file_edit.blockSignals(True)
+            self.ux_cookies_file_edit.setText(str(d.get("cookies_file") or "").strip())
+            self.ux_cookies_file_edit.blockSignals(False)
+        if hasattr(self, "_sync_cookies_controls_state") and callable(self._sync_cookies_controls_state):
+            self._sync_cookies_controls_state()
         self.input_template.setText(d.get("naming_template", "%(title).100s [%(resolution)s] [%(id)s].%(ext)s"))
         self.chk_auto_org.setChecked(bool(d.get("auto_organize", False)))
         self.chk_skip_dup.setChecked(bool(d.get("skip_duplicates", True)))
@@ -994,8 +1006,15 @@ class MainWindow(QMainWindow):
         self.set_app_language(str(d.get("language") or get_language()), persist=False)
         self.set_ui_mode(bool(d.get("simple_mode", True)), persist=False)
 
+    def _selected_cookies_browser(self) -> str:
+        raw_b = self.combo_cookies.currentData()
+        if raw_b is None:
+            raw_b = self.combo_cookies.currentText()
+        return normalize_cookies_browser(raw_b)
+
     def save_current_settings(self):
         cfile = self.ux_cookies_file_edit.text().strip() if hasattr(self, "ux_cookies_file_edit") and self.ux_cookies_file_edit else ""
+        cbrowser = self._selected_cookies_browser()
         self.settings.save({
             "download_dir": self.download_dir,
             "language": self.language,
@@ -1009,7 +1028,7 @@ class MainWindow(QMainWindow):
             "allow_playlist": self.chk_playlist.isChecked(),
             "speed_limit_kb": self.spin_speed.value(),
             "proxy": self.input_proxy.text().strip(),
-            "cookies_browser": self.combo_cookies.currentText(),
+            "cookies_browser": cbrowser,
             "cookies_file": cfile,
             "naming_template": self.input_template.text().strip(),
             "auto_organize": self.chk_auto_org.isChecked(),
@@ -1030,6 +1049,7 @@ class MainWindow(QMainWindow):
     def _current_config(self):
         self.save_current_settings()
         cfile = self.ux_cookies_file_edit.text().strip() if hasattr(self, "ux_cookies_file_edit") and self.ux_cookies_file_edit else ""
+        cbrowser = self._selected_cookies_browser()
         return {
             "base_dir": self.download_dir,
             "quality": self.combo_quality.currentData() or self.combo_quality.currentText(),
@@ -1054,7 +1074,7 @@ class MainWindow(QMainWindow):
             "overwrite_existing": self.chk_overwrite_existing.isChecked() if hasattr(self, "chk_overwrite_existing") else False,
             "speed_limit_kb": self.spin_speed.value(),
             "proxy": self.input_proxy.text().strip(),
-            "cookies_browser": self.combo_cookies.currentText(),
+            "cookies_browser": cbrowser,
             "cookies_file": cfile,
             "privacy_mode": self.chk_privacy.isChecked(),
             "auto_update_engine": self.chk_auto_update_engine.isChecked() if hasattr(self, "chk_auto_update_engine") else True,
@@ -1101,8 +1121,13 @@ class MainWindow(QMainWindow):
         self.lbl_meta_title.setText(tr("capture.hero_loading"))
         self.nav_list.setCurrentRow(0)
 
-        cfile = self.ux_cookies_file_edit.text().strip() if hasattr(self, "ux_cookies_file_edit") and self.ux_cookies_file_edit else ""
-        self.analyzer = AnalyzerWorker(query, self.combo_cookies.currentText(), cfile)
+        cfg = self._current_config()
+        self.analyzer = AnalyzerWorker(
+            query,
+            cfg.get("cookies_browser", ""),
+            cfg.get("cookies_file", ""),
+            config=cfg,
+        )
         self.analyzer.finished_signal.connect(self.on_analysis_done)
         self.analyzer.error_signal.connect(self.on_analysis_error)
         self.analyzer.finished.connect(self.analyzer.deleteLater)
@@ -1209,10 +1234,13 @@ class MainWindow(QMainWindow):
 
         self.btn_transcript.setEnabled(False)
         self.btn_transcript.setText(tr("omnibar.transcript_busy"))
-        cfile = self.ux_cookies_file_edit.text().strip() if hasattr(self, "ux_cookies_file_edit") and self.ux_cookies_file_edit else ""
+        cfg = self._current_config()
         self.trans_worker = TranscriptWorker(
             raw.split()[0], self.download_dir,
-            self.combo_sub_langs.currentText(), self.combo_cookies.currentText(), cfile
+            self.combo_sub_langs.currentText(),
+            cfg.get("cookies_browser", ""),
+            cfg.get("cookies_file", ""),
+            config=cfg,
         )
         self.trans_worker.finished_signal.connect(self.on_transcript_done)
         self.trans_worker.error_signal.connect(self.on_transcript_error)
@@ -1650,6 +1678,7 @@ class MainWindow(QMainWindow):
         self._process_queue_pool()
 
     def _requeue_selected_tasks(self, force_overwrite: bool = False):
+        live_cfg = self._current_config()
         for tid in self._selected_task_ids():
             w = self.workers.get(tid)
             if w and w.isRunning():
@@ -1658,12 +1687,14 @@ class MainWindow(QMainWindow):
             if info:
                 info["state"] = "queued"
                 info["already_downloaded"] = False
+                cfg = dict(info.get("config") or {})
+                for net_key in ("cookies_browser", "cookies_file", "proxy", "speed_limit_kb", "auto_update_engine", "privacy_mode"):
+                    cfg[net_key] = live_cfg.get(net_key, cfg.get(net_key))
                 if force_overwrite:
-                    cfg = dict(info.get("config") or {})
                     cfg["overwrite_existing"] = True
                     cfg["force_overwrite"] = True
                     cfg["skip_duplicates"] = False
-                    info["config"] = cfg
+                info["config"] = cfg
                 row = self._find_row_by_task_id(tid)
                 if row >= 0:
                     pbar = self._get_row_progress_bar(row)
@@ -1943,6 +1974,7 @@ class MainWindow(QMainWindow):
         rb_status = tr("diag.rb_bak") if has_bak else (tr("diag.rb_rev") if has_ext else tr("diag.rb_na"))
         auto_status = tr("diag.auto_on") if auto_upd_flag else tr("diag.auto_off")
         not_found = tr("diag.not_found")
+        self.media_core.js_runtime_path = self.media_core.find_js_runtime()
         report = (
             f"{tr('diag.header', version=self.APP_VERSION)}\n"
             "────────────────────────────────────────────────────────────\n"
@@ -1952,6 +1984,7 @@ class MainWindow(QMainWindow):
             f"{tr('diag.auto_upd', status=auto_status)}\n"
             f"{tr('diag.ffmpeg_bin', path=self.media_core.ffmpeg_path or not_found)}\n"
             f"{tr('diag.ffprobe_bin', path=self.media_core.ffprobe_path or not_found)}\n"
+            f"{tr('diag.js_runtime', path=self.media_core.js_runtime_path or not_found)}\n"
             f"{tr('diag.sqlite_db', path=self.db.db_path)}\n"
             f"{tr('diag.cfg_file', path=self.settings.filepath)}\n\n"
             f"{tr('diag.lic_header')}\n"
@@ -2110,6 +2143,7 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    configure_portable_binary_paths()
     EngineHotSwapManager.activate_plugins_path()
     app = QApplication.instance() or QApplication(sys.argv)
     win = MainWindow()

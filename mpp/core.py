@@ -191,8 +191,48 @@ def resource_path(rel_path: str) -> str:
     return os.path.join(root_dir, norm_rel)
 
 
+def configure_portable_binary_paths() -> list[str]:
+    """
+    Añade el directorio _internal (junto a ffmpeg.exe / deno.exe) y rutas portables de binarios
+    a os.environ['PATH'] al arrancar la aplicación para que yt-dlp detecte automáticamente
+    runtimes JS portables (Deno/Node) y FFmpeg sin depender del PATH del sistema.
+    """
+    candidates = []
+    if hasattr(sys, "_MEIPASS"):
+        candidates.append(sys._MEIPASS)
+    root_dir = get_app_root_dir()
+    exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+    candidates.extend([
+        os.path.join(root_dir, "_internal"),
+        os.path.join(exe_dir, "_internal"),
+        os.path.join(get_portable_data_dir(), "bin"),
+        root_dir,
+    ])
+
+    current_path = os.environ.get("PATH", "")
+    existing_entries = [p for p in current_path.split(os.pathsep) if p]
+    norm_fn = lambda p: os.path.normcase(os.path.normpath(p))
+    seen_existing = {norm_fn(p) for p in existing_entries}
+
+    added = []
+    seen_added = set()
+    for cand in candidates:
+        if not cand:
+            continue
+        norm_c = os.path.normpath(cand)
+        key_c = norm_fn(norm_c)
+        if os.path.isdir(norm_c) and key_c not in seen_existing and key_c not in seen_added:
+            added.append(norm_c)
+            seen_added.add(key_c)
+
+    if added:
+        os.environ["PATH"] = os.pathsep.join(added + existing_entries)
+    return added
+
+
 PORTABLE_DATA_DIR = get_portable_data_dir()
 PORTABLE_TEMP_DIR = setup_isolated_temp_dir()
+PORTABLE_BIN_PATHS = configure_portable_binary_paths()
 
 
 class EngineHotSwapManager:
@@ -610,6 +650,17 @@ class _YtdlpSilentLogger:
 from .i18n import I18nManager, detect_system_language, set_language, get_language, tr
 
 
+NONE_COOKIES_BROWSER_VALUES = {"", "ninguno", "none", "desactivado", "disabled"}
+
+
+def normalize_cookies_browser(value) -> str:
+    """Normaliza el selector de navegador de cookies ('Ninguno' / None / desactivado -> '')."""
+    clean = str(value or "").strip()
+    if clean.lower() in NONE_COOKIES_BROWSER_VALUES:
+        return ""
+    return clean.lower()
+
+
 class SettingsManager:
     def __init__(self):
         self.app_dir = get_portable_data_dir()
@@ -628,7 +679,7 @@ class SettingsManager:
             "allow_playlist": False,
             "speed_limit_kb": 0,
             "proxy": "",
-            "cookies_browser": "Ninguno",
+            "cookies_browser": "",
             "cookies_file": "",
             "naming_template": "%(title).100s [%(resolution)s] [%(id)s].%(ext)s",
             "auto_organize": False,
@@ -686,6 +737,9 @@ class SettingsManager:
         else:
             base["download_dir"] = os.path.realpath(dl_dir)
 
+        base["cookies_browser"] = normalize_cookies_browser(base.get("cookies_browser"))
+        base["cookies_file"] = str(base.get("cookies_file") or "").strip()
+
         self.data = base
         if not os.path.isfile(self.filepath):
             self.save(base)
@@ -698,6 +752,8 @@ class SettingsManager:
             merged = dict(getattr(self, "data", None) or self.load())
             if isinstance(data, dict):
                 merged.update(data)
+            merged["cookies_browser"] = normalize_cookies_browser(merged.get("cookies_browser"))
+            merged["cookies_file"] = str(merged.get("cookies_file") or "").strip()
             self.data = merged
             tmp_file = self.filepath + ".tmp"
             with open(tmp_file, "w", encoding="utf-8") as f:
@@ -974,6 +1030,11 @@ class MediaCore:
     def __init__(self):
         self.ffmpeg_path = self._find_binary("ffmpeg")
         self.ffprobe_path = self._find_binary("ffprobe")
+        self.js_runtime_path = self.find_js_runtime()
+
+    def find_js_runtime(self) -> str | None:
+        """Detecta Deno (incluyendo deno.exe en _internal/) o Node.js para el solver EJS de yt-dlp."""
+        return self._find_binary("deno") or self._find_binary("node")
 
     def _find_binary(self, name: str) -> str | None:
         exe = f"{name}.exe" if os.name == "nt" else name
@@ -1362,11 +1423,17 @@ class DiagnosticEngine:
                 f"Detalle de FFmpeg: {str(error_str)[:240]}"
             )
         if any(k in err for k in ("cookie", "dpapi", "keyring", "secretstorage", "kwallet")) and any(
-            k in err for k in ("permission denied", "locked", "failed to decrypt", "could not find", "sign in", "403")
+            k in err for k in ("permission denied", "locked", "failed to decrypt", "could not find", "could not copy", "sign in", "403")
         ):
             return (
                 "No se pudieron leer las cookies del navegador (bloqueado o cifrado por el sistema).",
                 "Usa un archivo 'cookies.txt' exportado en 'Ajustes y Red', usa Firefox o cierra el navegador."
+            )
+        if "no video formats found" in err:
+            return (
+                "YouTube no devolvió formatos de vídeo disponibles (posible falta de runtime JS o cookies de sesión caducadas).",
+                "Verifica que tengas Deno (o deno.exe portable en la carpeta '_internal/') o Node.js instalado para descifrar firmas EJS, "
+                "y comprueba si tu archivo 'cookies.txt' ha caducado y necesita exportarse de nuevo."
             )
         if "429" in err or "too many requests" in err:
             return (
@@ -1543,6 +1610,12 @@ class MetricTile(QFrame):
 
 
 class CookieHelper:
+    NONE_BROWSER_VALUES = NONE_COOKIES_BROWSER_VALUES
+
+    @classmethod
+    def normalize_browser(cls, value) -> str:
+        return normalize_cookies_browser(value)
+
     @classmethod
     def get_configured_cookies_file(cls) -> str:
         try:
@@ -1550,7 +1623,7 @@ class CookieHelper:
             if os.path.isfile(sm_path):
                 with open(sm_path, "r", encoding="utf-8", errors="ignore") as f:
                     s_cfg = json.load(f)
-                cfile = str(s_cfg.get("cookies_file") or "").strip()
+                cfile = str(s_cfg.get("cookies_file") or s_cfg.get("cookie_file") or "").strip()
                 if cfile and os.path.isfile(cfile):
                     return cfile
         except Exception:
@@ -1558,20 +1631,132 @@ class CookieHelper:
         return ""
 
     @classmethod
-    def apply_cookies(cls, ydl_opts: dict, cookies_browser: str = "Ninguno", cookies_file: str = ""):
-        cfile = str(cookies_file or "").strip() or cls.get_configured_cookies_file()
-        if cfile and os.path.isfile(cfile):
-            ydl_opts["cookiefile"] = cfile
+    def apply_cookies(
+        cls,
+        ydl_opts: dict,
+        cookies_browser: str = "",
+        cookies_file: str = "",
+        *,
+        fallback_to_settings: bool = False
+    ) -> str:
+        cookie_file = str(cookies_file or "").strip()
+        if not cookie_file and fallback_to_settings:
+            cookie_file = cls.get_configured_cookies_file()
+        browser = cls.normalize_browser(cookies_browser)
+
+        if cookie_file and os.path.isfile(cookie_file):
+            ydl_opts["cookiefile"] = cookie_file
             ydl_opts.pop("cookiesfrombrowser", None)
             return "file"
-        cbrowser = str(cookies_browser or "Ninguno").strip()
-        if cbrowser and cbrowser.lower() != "ninguno":
-            ydl_opts["cookiesfrombrowser"] = (cbrowser.lower(),)
+        if browser and browser not in cls.NONE_BROWSER_VALUES:
+            ydl_opts["cookiesfrombrowser"] = (browser,)
             ydl_opts.pop("cookiefile", None)
             return "browser"
-        ydl_opts.pop("cookiefile", None)
         ydl_opts.pop("cookiesfrombrowser", None)
+        ydl_opts.pop("cookiefile", None)
         return "none"
+
+
+def is_youtube_url(url: str) -> bool:
+    """Detecta si una URL o búsqueda ytsearch corresponde a YouTube."""
+    raw = str(url or "").strip().lower()
+    if not raw:
+        return False
+    if raw.startswith("ytsearch"):
+        return True
+    try:
+        host = (urlparse(raw).hostname or "").lower()
+    except Exception:
+        return False
+    return host in {
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+        "www.youtu.be",
+        "youtube-nocookie.com",
+        "www.youtube-nocookie.com",
+    } or host.endswith(".youtube.com")
+
+
+def build_ydl_opts(
+    config: dict | None = None,
+    *,
+    url: str = "",
+    base_opts: dict | None = None,
+    include_cookies: bool = True,
+) -> dict:
+    """
+    Constructor único y centralizado de ydl_opts compartido entre el Inspector Multimedia,
+    el Worker de Cola, el extractor de transcripciones y SmartSponsorDetector.
+    Aplica exclusión mutua estricta entre cookiefile y cookiesfrombrowser y configura
+    soporte EJS + player_client compatibles para YouTube (yt-dlp 2026+).
+    """
+    if config is None:
+        cfg = {}
+        try:
+            sm_path = os.path.join(get_portable_data_dir(), "settings.json")
+            if os.path.isfile(sm_path):
+                with open(sm_path, "r", encoding="utf-8", errors="ignore") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    cfg = loaded
+        except Exception:
+            cfg = {}
+    else:
+        cfg = dict(config)
+
+    ydl_opts = dict(base_opts or {})
+    ydl_opts.setdefault("quiet", True)
+    ydl_opts.setdefault("no_warnings", True)
+    ydl_opts.setdefault("nocheckcertificate", False)
+    ydl_opts.setdefault("socket_timeout", 15)
+    ydl_opts.setdefault("color", "no_color")
+    ydl_opts.setdefault("logger", _YtdlpSilentLogger())
+
+    # Caché portable para componentes EJS (desactivada en modo privacidad estricta)
+    if bool(cfg.get("privacy_mode", False)):
+        ydl_opts["cachedir"] = False
+    else:
+        cache_dir = os.path.join(get_portable_data_dir(), "cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        ydl_opts.setdefault("cachedir", cache_dir)
+
+    raw_proxy = str(cfg.get("proxy") or "").strip()
+    if raw_proxy and "proxy" not in ydl_opts:
+        ok_px, clean_px = SecurityGuard.validate_proxy(raw_proxy)
+        if ok_px and clean_px:
+            ydl_opts["proxy"] = clean_px
+
+    if include_cookies:
+        cookie_file = str(cfg.get("cookies_file") or cfg.get("cookie_file") or "").strip()
+        raw_browser = cfg.get("cookies_browser") if "cookies_browser" in cfg else cfg.get("browser", "")
+        browser = str(raw_browser or "").strip().lower()
+
+        if cookie_file and os.path.isfile(cookie_file):
+            ydl_opts["cookiefile"] = cookie_file
+            ydl_opts.pop("cookiesfrombrowser", None)
+        elif browser and browser not in ("ninguno", "none", "desactivado", "disabled", ""):
+            ydl_opts["cookiesfrombrowser"] = (browser,)
+            ydl_opts.pop("cookiefile", None)
+        else:
+            ydl_opts.pop("cookiesfrombrowser", None)
+            ydl_opts.pop("cookiefile", None)
+    else:
+        ydl_opts.pop("cookiesfrombrowser", None)
+        ydl_opts.pop("cookiefile", None)
+
+    if not url or is_youtube_url(url):
+        ydl_opts["remote_components"] = ["ejs:github"]
+        ydl_opts.setdefault("js_runtimes", {"deno": {}, "node": {}})
+        ext_args = dict(ydl_opts.get("extractor_args") or {})
+        yt_args = dict(ext_args.get("youtube") or {})
+        yt_args["player_client"] = ["tv", "web_safari", "web"]
+        ext_args["youtube"] = yt_args
+        ydl_opts["extractor_args"] = ext_args
+
+    return ydl_opts
 
 
 _OrigYoutubeDL = yt_dlp.YoutubeDL
@@ -1590,12 +1775,19 @@ class SafeYoutubeDL(_OrigYoutubeDL):
         opts.setdefault("nocheckcertificate", False)
         opts.setdefault("logger", _YtdlpSilentLogger())
         opts.setdefault("color", "no_color")
-        opts["cachedir"] = False
+        opts.setdefault("cachedir", False)
 
-        cfile = str(opts.get("cookiefile") or "").strip() or CookieHelper.get_configured_cookies_file()
+        cfile = str(opts.get("cookiefile") or "").strip()
         if cfile and os.path.isfile(cfile):
             opts["cookiefile"] = cfile
             opts.pop("cookiesfrombrowser", None)
+        else:
+            opts.pop("cookiefile", None)
+            cfb = opts.get("cookiesfrombrowser")
+            if cfb:
+                first_b = cfb[0] if isinstance(cfb, (tuple, list)) and cfb else cfb
+                if not normalize_cookies_browser(first_b):
+                    opts.pop("cookiesfrombrowser", None)
 
         self._cookie_fallback_error = ""
         self._raw_init_opts = dict(opts)
@@ -1633,7 +1825,7 @@ class SafeYoutubeDL(_OrigYoutubeDL):
 
             # 2. Fallback controlado ante bloqueo/cifrado de cookies del navegador
             if any(tok in err_low for tok in self.COOKIE_ERR_TOKENS) and (
-                "cookiesfrombrowser" in self.params or "cookiefile" in self.params
+                "cookiesfrombrowser" in self.params
             ):
                 self._cookie_fallback_error = err_str
                 self.params.pop("cookiesfrombrowser", None)
@@ -1890,19 +2082,20 @@ class SmartSponsorDetector:
         tmp_dir = tempfile.mkdtemp(prefix="smartsponsor_", dir=temp_root)
 
         try:
-            probe_opts = {
-                "skip_download": True,
-                "quiet": True,
-                "no_warnings": True,
-                "noplaylist": True,
-                "nocheckcertificate": False,
-                "socket_timeout": 15,
-                "logger": _YtdlpSilentLogger()
+            sub_cfg = {
+                "cookies_browser": cookies_browser,
+                "cookies_file": cookies_file,
+                "proxy": proxy,
             }
-            ok_px, clean_px = SecurityGuard.validate_proxy(proxy)
-            if ok_px and clean_px:
-                probe_opts["proxy"] = clean_px
-            CookieHelper.apply_cookies(probe_opts, cookies_browser, cookies_file)
+            probe_opts = build_ydl_opts(
+                sub_cfg,
+                url=url,
+                base_opts={
+                    "skip_download": True,
+                    "noplaylist": True,
+                    "socket_timeout": 15,
+                },
+            )
 
             with yt_dlp.YoutubeDL(probe_opts) as ydl:
                 info = ydl.extract_info(url, download=False) or {}
@@ -1958,24 +2151,19 @@ class SmartSponsorDetector:
                     log_fn("El vídeo no dispone de subtítulos manuales ni automáticos en el servidor.")
                 return [], info
 
-            dl_opts = {
+            dl_base = {
                 "skip_download": True,
                 "writesubtitles": not use_auto,
                 "writeautomaticsub": use_auto,
                 "subtitleslangs": [selected_lang],
                 "subtitlesformat": "vtt/srt/best",
                 "outtmpl": os.path.join(tmp_dir, "sub.%(ext)s"),
-                "quiet": True,
-                "no_warnings": True,
                 "noplaylist": True,
                 "socket_timeout": 15,
-                "logger": _YtdlpSilentLogger()
             }
             if ffmpeg_path:
-                dl_opts["ffmpeg_location"] = ffmpeg_path
-            if ok_px and clean_px:
-                dl_opts["proxy"] = clean_px
-            CookieHelper.apply_cookies(dl_opts, cookies_browser, cookies_file)
+                dl_base["ffmpeg_location"] = ffmpeg_path
+            dl_opts = build_ydl_opts(sub_cfg, url=url, base_opts=dl_base)
 
             with yt_dlp.YoutubeDL(dl_opts) as ydl:
                 ydl.download([url])

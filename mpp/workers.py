@@ -22,11 +22,12 @@ class AnalyzerWorker(ManagedWorker):
     finished_signal = Signal(dict)
     error_signal = Signal(str)
 
-    def __init__(self, query_or_url: str, cookies_browser="Ninguno", cookies_file=""):
+    def __init__(self, query_or_url: str, cookies_browser="", cookies_file="", config=None):
         super().__init__()
         self.query_or_url = str(query_or_url or "").strip()
         self.cookies_browser = cookies_browser
         self.cookies_file = cookies_file
+        self.config = dict(config) if isinstance(config, dict) else None
 
     def _fetch_thumbnail_bytes(self, thumb_url: str) -> bytes:
         ok, clean_thumb = SecurityGuard.validate_url(thumb_url)
@@ -58,16 +59,19 @@ class AnalyzerWorker(ManagedWorker):
         else:
             target = f"ytsearch15:{self.query_or_url}"
 
-        opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "nocheckcertificate": False,
-            "logger": _YtdlpSilentLogger(),
-            "extract_flat": "in_playlist",
-            "socket_timeout": 15,
+        cfg = dict(self.config) if isinstance(self.config, dict) else {
+            "cookies_browser": self.cookies_browser,
+            "cookies_file": self.cookies_file,
         }
-        if not is_search:
-            CookieHelper.apply_cookies(opts, self.cookies_browser, self.cookies_file)
+        opts = build_ydl_opts(
+            cfg,
+            url=target,
+            base_opts={
+                "extract_flat": "in_playlist",
+                "socket_timeout": 15,
+            },
+            include_cookies=not is_search,
+        )
 
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -279,13 +283,14 @@ class TranscriptWorker(ManagedWorker):
     finished_signal = Signal(str)
     error_signal = Signal(str)
 
-    def __init__(self, url: str, out_dir: str, preset_langs: str, cookies_browser="Ninguno", cookies_file=""):
+    def __init__(self, url: str, out_dir: str, preset_langs: str, cookies_browser="", cookies_file="", config=None):
         super().__init__()
         self.url = str(url or "").strip()
         self.out_dir = out_dir
         self.preset_langs = preset_langs
         self.cookies_browser = cookies_browser
         self.cookies_file = cookies_file
+        self.config = dict(config) if isinstance(config, dict) else None
 
     def _clean_vtt_to_text(self, raw_vtt: str) -> str:
         lines = []
@@ -311,13 +316,11 @@ class TranscriptWorker(ManagedWorker):
 
         temp_dir = tempfile.mkdtemp(prefix="mpp_sub_")
         try:
-            probe_opts = {
-                "quiet": True,
-                "no_warnings": True,
-                "nocheckcertificate": False,
-                "logger": _YtdlpSilentLogger(),
+            cfg = dict(self.config) if isinstance(self.config, dict) else {
+                "cookies_browser": self.cookies_browser,
+                "cookies_file": self.cookies_file,
             }
-            CookieHelper.apply_cookies(probe_opts, self.cookies_browser, self.cookies_file)
+            probe_opts = build_ydl_opts(cfg, url=clean_url)
 
             with yt_dlp.YoutubeDL(probe_opts) as ydl:
                 info = ydl.extract_info(clean_url, download=False)
@@ -329,16 +332,19 @@ class TranscriptWorker(ManagedWorker):
                 )
                 return
 
-            dl_opts = dict(probe_opts)
-            dl_opts.update({
-                "skip_download": True,
-                "writesubtitles": need_man,
-                "writeautomaticsub": need_auto,
-                "subtitleslangs": chosen_langs,
-                "sleep_interval_subtitles": 2,
-                "subtitlesformat": "vtt/srt/best",
-                "outtmpl": os.path.join(temp_dir, "sub_%(id)s.%(ext)s"),
-            })
+            dl_opts = build_ydl_opts(
+                cfg,
+                url=clean_url,
+                base_opts={
+                    "skip_download": True,
+                    "writesubtitles": need_man,
+                    "writeautomaticsub": need_auto,
+                    "subtitleslangs": chosen_langs,
+                    "sleep_interval_subtitles": 2,
+                    "subtitlesformat": "vtt/srt/best",
+                    "outtmpl": os.path.join(temp_dir, "sub_%(id)s.%(ext)s"),
+                },
+            )
             with yt_dlp.YoutubeDL(dl_opts) as ydl:
                 ydl.extract_info(clean_url, download=True)
 
@@ -559,7 +565,13 @@ class DownloadWorker(ManagedWorker):
 
         safe_template = SecurityGuard.sanitize_naming_template(self.config.get("naming_template"))
 
-        ydl_opts = {
+        if self.config.get("proxy"):
+            ok_px, clean_px = SecurityGuard.validate_proxy(self.config["proxy"])
+            if not ok_px:
+                self.finished_signal.emit(self.task_id, False, clean_px, {})
+                return
+
+        base_ydl_opts = {
             "paths": {"home": out_dir, "temp": temp_dir},
             "outtmpl": {"default": safe_template},
             "windowsfilenames": True,
@@ -583,27 +595,15 @@ class DownloadWorker(ManagedWorker):
         }
 
         if self.config.get("skip_duplicates") and not force_overwrite:
-            ydl_opts["match_filter"] = self._duplicate_match_filter
+            base_ydl_opts["match_filter"] = self._duplicate_match_filter
 
         if self.ffmpeg_path:
-            ydl_opts["ffmpeg_location"] = self.ffmpeg_path
+            base_ydl_opts["ffmpeg_location"] = self.ffmpeg_path
 
         if self.config["speed_limit_kb"] > 0:
-            ydl_opts["ratelimit"] = self.config["speed_limit_kb"] * 1024
+            base_ydl_opts["ratelimit"] = self.config["speed_limit_kb"] * 1024
 
-        if self.config.get("proxy"):
-            ok_px, clean_px = SecurityGuard.validate_proxy(self.config["proxy"])
-            if not ok_px:
-                self.finished_signal.emit(self.task_id, False, clean_px, {})
-                return
-            if clean_px:
-                ydl_opts["proxy"] = clean_px
-
-        CookieHelper.apply_cookies(
-            ydl_opts,
-            self.config.get("cookies_browser", "Ninguno"),
-            self.config.get("cookies_file", "")
-        )
+        ydl_opts = build_ydl_opts(self.config, url=clean_url, base_opts=base_ydl_opts)
 
         postprocessors = []
         fmt_choice = str(self.config["quality"])
