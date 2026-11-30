@@ -1855,25 +1855,30 @@ def extract_video_id_from_url(url: str) -> str:
     return ""
 
 
-def cleanup_orphan_temp_fragments(video_id: str = "", temp_dir: str = "") -> int:
+def cleanup_orphan_temp_fragments(video_id: str = "", temp_dir: str = "", title_hint: str = "") -> int:
     """
     Elimina archivos temporales huérfanos (.part, .part-Frag*, .ytdl) de un video_id concreto
-    dentro de portable_data/temp para evitar conflictos al reintentar o forzar redescarga.
+    (o prefijo de título si no hay ID) dentro de portable_data/temp para evitar conflictos
+    al reintentar o forzar redescarga.
     """
     vid = str(video_id or "").strip()
-    if len(vid) < 4:
+    hint = str(title_hint or "").strip()
+    if len(vid) < 4 and len(hint) < 8:
         return 0
     target_dir = str(temp_dir or "").strip() or os.path.join(get_portable_data_dir(), "temp")
     if not os.path.isdir(target_dir):
         return 0
 
+    hint_prefix = hint[:28].lower() if len(hint) >= 8 else ""
     removed = 0
     try:
         for entry in os.listdir(target_dir):
-            if vid not in entry:
-                continue
             low = entry.lower()
             if ".part" not in low and "-frag" not in low and not low.endswith(".ytdl"):
+                continue
+            matches_vid = bool(len(vid) >= 4 and vid in entry)
+            matches_hint = bool(hint_prefix and hint_prefix in low)
+            if not (matches_vid or matches_hint):
                 continue
             full_path = os.path.join(target_dir, entry)
             if os.path.isfile(full_path):
@@ -1898,7 +1903,8 @@ def build_ydl_opts(
     Constructor único y centralizado de ydl_opts compartido entre el Inspector Multimedia,
     el Worker de Cola, el extractor de transcripciones y SmartSponsorDetector.
     Aplica exclusión mutua estricta entre cookiefile y cookiesfrombrowser, saneamiento
-    de nombres compatible con Windows y soporte EJS + player_client para YouTube (yt-dlp 2026+).
+    de nombres compatible con Windows, resiliencia de fragmentos y soporte EJS + player_client
+    para YouTube (yt-dlp 2026+).
     """
     if config is None:
         cfg = {}
@@ -1923,6 +1929,10 @@ def build_ydl_opts(
     ydl_opts.setdefault("logger", _YtdlpSilentLogger())
     ydl_opts["windowsfilenames"] = True
     ydl_opts.setdefault("restrictfilenames", False)
+    ydl_opts.setdefault("skip_unavailable_fragments", True)
+    ydl_opts.setdefault("fragment_retries", 15)
+    ydl_opts.setdefault("retries", 15)
+    ydl_opts.setdefault("file_access_retries", 5)
 
     if "outtmpl" not in ydl_opts:
         ydl_opts["outtmpl"] = {
@@ -1979,7 +1989,8 @@ def build_ydl_opts(
         ydl_opts.pop("cookiesfrombrowser", None)
         ydl_opts.pop("cookiefile", None)
 
-    if not url or is_youtube_url(url):
+    is_yt = (not url) or is_youtube_url(url)
+    if is_yt:
         ydl_opts["remote_components"] = ["ejs:github"]
         ydl_opts.setdefault("js_runtimes", {"deno": {}, "node": {}})
         ext_args = dict(ydl_opts.get("extractor_args") or {})
@@ -1987,6 +1998,9 @@ def build_ydl_opts(
         yt_args["player_client"] = ["tv", "web_safari", "web"]
         ext_args["youtube"] = yt_args
         ydl_opts["extractor_args"] = ext_args
+        # Con cookies en YouTube, limitar a 1 hilo por fragmento evita 403/caídas a mitad de VODs largos
+        if ydl_opts.get("cookiefile") or ydl_opts.get("cookiesfrombrowser"):
+            ydl_opts["concurrent_fragment_downloads"] = 1
 
     return ydl_opts
 

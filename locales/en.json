@@ -212,7 +212,7 @@
   "security.btn_about": "About / GPLv3 License",
   "security.gpl_title": "About / Free Software (GNU GPLv3+)",
   "security.gpl_sub": "Distributed under the GNU General Public License v3.0 or later (SPDX: GPL-3.0-or-later)",
-  "security.gpl_body": "Media Platform v1.2.1 — Copyright (C) 2026 Media Platform Authors & Contributors.\n100% free, auditable software with zero telemetry • Repository: https://github.com/Zonbiusland/media-platform\nIntegrated free software components: PySide6 / Qt6 (LGPLv3) • yt-dlp / yt-dlp-ejs (The Unlicense / Public Domain) • Deno (MIT) • FFmpeg / FFprobe (LGPLv2.1+ / GPLv2+) • optional faster-whisper (MIT) • Dragon Forge artwork (GPLv3+).",
+  "security.gpl_body": "Media Platform v1.2.2 — Copyright (C) 2026 Media Platform Authors & Contributors.\n100% free, auditable software with zero telemetry • Repository: https://github.com/Zonbiusland/media-platform\nIntegrated free software components: PySide6 / Qt6 (LGPLv3) • yt-dlp / yt-dlp-ejs (The Unlicense / Public Domain) • Deno (MIT) • FFmpeg / FFprobe (LGPLv2.1+ / GPLv2+) • optional faster-whisper (MIT) • Dragon Forge artwork (GPLv3+).",
 
   "diag.header": "SYSTEM ENGINES — Media Platform v{version}",
   "diag.yt_ver": "• Active yt-dlp version        : {version}",

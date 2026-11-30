@@ -497,4 +497,41 @@ class TestWindowsFilenamesAndTempCleanup:
         assert "max_path" in sol.lower() or "longitud" in sol.lower()
         assert "portable_data/temp" in sol.lower()
 
+    def test_fragment_resilience_options_and_youtube_cookies_concurrency_cap(self, tmp_path):
+        cfile = tmp_path / "cookies.txt"
+        cfile.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+
+        # YouTube CON cookies -> concurrencia limitada a 1 y opciones de resiliencia activas
+        yt_cookie_opts = build_ydl_opts(
+            {"cookies_file": str(cfile), "cookies_browser": ""},
+            url="https://www.youtube.com/watch?v=DT9WhHNnl6g",
+            base_opts={"concurrent_fragment_downloads": 4},
+        )
+        assert yt_cookie_opts["skip_unavailable_fragments"] is True
+        assert yt_cookie_opts["fragment_retries"] == 15
+        assert yt_cookie_opts["retries"] == 15
+        assert yt_cookie_opts["file_access_retries"] == 5
+        assert yt_cookie_opts["concurrent_fragment_downloads"] == 1
+
+        # YouTube SIN cookies -> respeta los hilos pedidos y mantiene resiliencia
+        yt_no_cookie_opts = build_ydl_opts(
+            {"cookies_file": "", "cookies_browser": ""},
+            url="https://www.youtube.com/watch?v=DT9WhHNnl6g",
+            base_opts={"concurrent_fragment_downloads": 4},
+        )
+        assert yt_no_cookie_opts["concurrent_fragment_downloads"] == 4
+        assert yt_no_cookie_opts["skip_unavailable_fragments"] is True
+        assert yt_no_cookie_opts["fragment_retries"] == 15
+        assert yt_no_cookie_opts["retries"] == 15
+        assert yt_no_cookie_opts["file_access_retries"] == 5
+
+        # Sitio externo CON cookies -> no capa concurrencia de fragmentos
+        vimeo_opts = build_ydl_opts(
+            {"cookies_file": str(cfile), "cookies_browser": ""},
+            url="https://vimeo.com/123456",
+            base_opts={"concurrent_fragment_downloads": 4},
+        )
+        assert vimeo_opts["concurrent_fragment_downloads"] == 4
+
+
 

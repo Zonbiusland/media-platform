@@ -610,10 +610,12 @@ class DownloadWorker(ManagedWorker):
         else:
             out_dir = base_dir
 
-        if force_overwrite and self._video_id:
-            removed_n = cleanup_orphan_temp_fragments(self._video_id, temp_dir=temp_dir)
+        if force_overwrite:
+            title_hint = str(self.config.get("_title_hint") or "")
+            removed_n = cleanup_orphan_temp_fragments(self._video_id, temp_dir=temp_dir, title_hint=title_hint)
+            removed_n += cleanup_orphan_temp_fragments(self._video_id, temp_dir=base_dir, title_hint=title_hint)
             if removed_n > 0:
-                self._emit_log(f"[Temp] Limpiados {removed_n} fragmento(s) temporal(es) huérfano(s) de {self._video_id}.")
+                self._emit_log(f"[Temp] Limpiados {removed_n} archivo(s) .part/.part-Frag* previos antes de redescargar.")
 
         safe_template = SecurityGuard.sanitize_naming_template(self.config.get("naming_template"))
 
@@ -629,9 +631,11 @@ class DownloadWorker(ManagedWorker):
             "windowsfilenames": True,
             "restrictfilenames": False,
             "concurrent_fragment_downloads": self.config["fragments"],
-            "retries": 10,
-            "fragment_retries": 10,
-            "continuedl": True,
+            "skip_unavailable_fragments": True,
+            "retries": 15,
+            "fragment_retries": 15,
+            "file_access_retries": 5,
+            "continuedl": not force_overwrite,
             "overwrites": force_overwrite,
             "buffersize": 65536,
             "http_chunk_size": 10485760,

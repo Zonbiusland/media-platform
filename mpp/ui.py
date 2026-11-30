@@ -156,7 +156,7 @@ class SelectionDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    APP_VERSION = "1.2.1"
+    APP_VERSION = "1.2.2"
 
     PAGE_META_KEYS = [
         ("capture", "nav.capture", "nav.capture_desc"),
@@ -1690,15 +1690,21 @@ class MainWindow(QMainWindow):
                 cfg = dict(info.get("config") or {})
                 for net_key in ("cookies_browser", "cookies_file", "proxy", "speed_limit_kb", "auto_update_engine", "privacy_mode"):
                     cfg[net_key] = live_cfg.get(net_key, cfg.get(net_key))
+                row = self._find_row_by_task_id(tid)
                 if force_overwrite:
                     cfg["overwrite_existing"] = True
                     cfg["force_overwrite"] = True
                     cfg["skip_duplicates"] = False
+                    row_title = ""
+                    if row >= 0:
+                        t_item = self.table_queue.item(row, 0)
+                        if t_item and not SecurityGuard.is_url(t_item.text()):
+                            row_title = t_item.text().strip()
+                    if row_title:
+                        cfg["_title_hint"] = row_title
                     vid_for_clean = extract_video_id_from_url(info.get("url", ""))
-                    if vid_for_clean:
-                        cleanup_orphan_temp_fragments(vid_for_clean)
+                    cleanup_orphan_temp_fragments(vid_for_clean, title_hint=row_title)
                 info["config"] = cfg
-                row = self._find_row_by_task_id(tid)
                 if row >= 0:
                     pbar = self._get_row_progress_bar(row)
                     self._set_pbar_value(pbar, 0)
