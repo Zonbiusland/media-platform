@@ -428,6 +428,8 @@ class DownloadWorker(ManagedWorker):
         self._sponsorblock_segments = []
         self._sponsor_logs = []
         self._db = None
+        self._video_id = extract_video_id_from_url(self.url)
+        self._temp_dir = ""
 
     def _emit_log(self, text: str):
         msg = str(text or "").strip()
@@ -438,6 +440,9 @@ class DownloadWorker(ManagedWorker):
     def hook(self, d):
         if not isinstance(d, dict):
             return
+        info_d = d.get("info_dict")
+        if isinstance(info_d, dict) and info_d.get("id"):
+            self._video_id = str(info_d["id"]).strip()
         for k in ("tmpfilename", "filename"):
             val = d.get(k)
             if val:
@@ -476,6 +481,8 @@ class DownloadWorker(ManagedWorker):
         if isinstance(d, dict):
             info_d = d.get("info_dict")
             if isinstance(info_d, dict):
+                if info_d.get("id"):
+                    self._video_id = str(info_d["id"]).strip()
                 if info_d.get("filepath") and d.get("status") == "finished":
                     self.final_filepath = str(info_d["filepath"])
                 sb_chaps = info_d.get("sponsorblock_chapters")
@@ -494,6 +501,9 @@ class DownloadWorker(ManagedWorker):
                         os.remove(candidate)
                 except Exception:
                     pass
+        vid = self._video_id or extract_video_id_from_url(self.url)
+        if vid:
+            cleanup_orphan_temp_fragments(vid, temp_dir=self._temp_dir)
 
     def _parse_hms(self, hms):
         parts = [int(p) for p in str(hms).strip().split(":")]
@@ -593,10 +603,17 @@ class DownloadWorker(ManagedWorker):
 
         base_dir = os.path.realpath(self.config["base_dir"])
         temp_dir = setup_isolated_temp_dir()
+        self._temp_dir = temp_dir
+        self._video_id = extract_video_id_from_url(clean_url) or self._video_id
         if self.config["auto_organize"]:
             out_dir = os.path.join(base_dir, "%(extractor_key)s", "%(uploader|General)s")
         else:
             out_dir = base_dir
+
+        if force_overwrite and self._video_id:
+            removed_n = cleanup_orphan_temp_fragments(self._video_id, temp_dir=temp_dir)
+            if removed_n > 0:
+                self._emit_log(f"[Temp] Limpiados {removed_n} fragmento(s) temporal(es) huérfano(s) de {self._video_id}.")
 
         safe_template = SecurityGuard.sanitize_naming_template(self.config.get("naming_template"))
 
@@ -610,6 +627,7 @@ class DownloadWorker(ManagedWorker):
             "paths": {"home": out_dir, "temp": temp_dir},
             "outtmpl": {"default": safe_template},
             "windowsfilenames": True,
+            "restrictfilenames": False,
             "concurrent_fragment_downloads": self.config["fragments"],
             "retries": 10,
             "fragment_retries": 10,
@@ -750,6 +768,10 @@ class DownloadWorker(ManagedWorker):
         cancel_fn = lambda: self.is_cancelled
 
         try:
+            os.makedirs(temp_dir, exist_ok=True)
+            os.makedirs(base_dir, exist_ok=True)
+            if not self.config.get("auto_organize"):
+                os.makedirs(out_dir, exist_ok=True)
             try:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     info = ydl.extract_info(clean_url, download=True)
@@ -768,6 +790,8 @@ class DownloadWorker(ManagedWorker):
                     if ok_upd:
                         if "yt_dlp" in sys.modules:
                             globals()["yt_dlp"] = sys.modules["yt_dlp"]
+                        os.makedirs(temp_dir, exist_ok=True)
+                        os.makedirs(base_dir, exist_ok=True)
                         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                             info = ydl.extract_info(clean_url, download=True)
                     else:
@@ -967,8 +991,8 @@ class DownloadWorker(ManagedWorker):
             gc.collect()
         except Exception as e:
             msg = str(e)
+            self.cleanup_partials()
             if "CANCELLED_BY_USER" in msg:
-                self.cleanup_partials()
                 self.finished_signal.emit(self.task_id, False, "Cancelado", {})
             else:
                 self.finished_signal.emit(self.task_id, False, msg, {})

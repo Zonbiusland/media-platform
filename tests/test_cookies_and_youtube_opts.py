@@ -372,3 +372,129 @@ class TestPortableInternalPathAndDiagnostics:
         assert "cookies.txt" in causa.lower()
         assert "netscape" in causa.lower()
 
+
+class TestWindowsFilenamesAndTempCleanup:
+    def test_build_ydl_opts_sets_windowsfilenames_and_sanitizes_colon_in_title(self, tmp_path):
+        opts = build_ydl_opts(
+            {"cookies_file": "", "cookies_browser": ""},
+            url="https://www.youtube.com/watch?v=DT9WhHNnl6g",
+            base_opts={"paths": {"home": str(tmp_path / "dl"), "temp": str(tmp_path / "tmp")}},
+        )
+        assert opts["windowsfilenames"] is True
+        assert opts["restrictfilenames"] is False
+        assert "%(title).80s" in opts["outtmpl"]["default"]
+        assert (tmp_path / "dl").is_dir()
+        assert (tmp_path / "tmp").is_dir()
+
+        ydl = core_mod._OrigYoutubeDL(opts)
+        info = {
+            "id": "DT9WhHNnl6g",
+            "title": '29-N en directo: ¿elección? * "Miguel Anxo" <Bastos> | análisis',
+            "resolution": "1920x1080",
+            "ext": "mp4",
+        }
+        prepared = ydl.prepare_filename(info)
+        basename = os.path.basename(prepared)
+        for forbidden in (":", "?", "*", '"', "<", ">", "|"):
+            assert forbidden not in basename, f"Carácter prohibido '{forbidden}' presente en: {basename}"
+        # Conserva tildes y espacios seguros (restrictfilenames=False)
+        assert "elección" in basename
+        assert " " in basename
+
+    def test_orphan_temp_fragments_cleaned_on_force_redownload_and_failure(self, tmp_path, monkeypatch):
+        portable_dir = tmp_path / "portable_data"
+        temp_dir = portable_dir / "temp"
+        temp_dir.mkdir(parents=True)
+        dl_dir = tmp_path / "downloads_new"  # No existe aún; el worker debe crearla
+        monkeypatch.setattr(core_mod, "get_portable_data_dir", lambda: str(portable_dir))
+
+        assert core_mod.extract_video_id_from_url("https://www.youtube.com/watch?v=DT9WhHNnl6g") == "DT9WhHNnl6g"
+
+        # Crear fragmentos huérfanos del vídeo objetivo y de otro vídeo distinto
+        frag_target = temp_dir / "29-N en directo [1920x1080] [DT9WhHNnl6g].mp4.part-Frag193"
+        part_target = temp_dir / "29-N en directo [1920x1080] [DT9WhHNnl6g].mp4.part"
+        frag_other = temp_dir / "Otro video [1920x1080] [OTHERVID123].mp4.part-Frag5"
+        for f in (frag_target, part_target, frag_other):
+            f.write_bytes(b"partial")
+
+        created_during_run = {"dirs_ok": False, "frags_cleaned_before_ydl": False}
+
+        class _FailYDL:
+            def __init__(self, opts):
+                self.opts = opts
+
+            def __enter__(self):
+                created_during_run["dirs_ok"] = dl_dir.is_dir() and temp_dir.is_dir()
+                created_during_run["frags_cleaned_before_ydl"] = (
+                    not frag_target.exists() and not part_target.exists()
+                )
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def extract_info(self, url, download=True):
+                # Simular fragmento nuevo dejado tras un fallo en mitad de la descarga
+                (temp_dir / "nuevo [DT9WhHNnl6g].mp4.part-Frag194").write_bytes(b"broken")
+                raise RuntimeError("Unable to download video: [Errno 2] No such file or directory")
+
+        monkeypatch.setattr(workers_mod.yt_dlp, "YoutubeDL", _FailYDL)
+        monkeypatch.setattr(core_mod.SecurityGuard, "validate_url", classmethod(lambda cls, u: (True, u)))
+
+        cfg = {
+            "base_dir": str(dl_dir),
+            "quality": "Mejor Calidad Disponible",
+            "container": "MP4",
+            "fragments": 4,
+            "allow_playlist": False,
+            "subtitles": False,
+            "sub_langs": "Español (España) [es-ES]",
+            "embed_subs": False,
+            "trim_enabled": False,
+            "trim_start": "00:00:00",
+            "trim_end": "00:05:00",
+            "embed_thumbnail": False,
+            "sponsorblock": False,
+            "smart_sponsor": False,
+            "split_chapters": False,
+            "live_from_start": False,
+            "loudnorm": False,
+            "naming_template": "%(title)s [%(resolution)s] [%(id)s].%(ext)s",
+            "auto_organize": False,
+            "skip_duplicates": False,
+            "overwrite_existing": True,
+            "force_overwrite": True,
+            "speed_limit_kb": 0,
+            "proxy": "",
+            "cookies_browser": "",
+            "cookies_file": "",
+            "privacy_mode": True,
+            "auto_update_engine": False,
+        }
+
+        results = []
+        w = DownloadWorker("task-clean", "https://www.youtube.com/watch?v=DT9WhHNnl6g", cfg, None)
+        w.finished_signal.connect(lambda tid, ok, msg, meta: results.append((tid, ok, msg, meta)))
+        w.run()
+
+        assert created_during_run["dirs_ok"] is True
+        assert created_during_run["frags_cleaned_before_ydl"] is True
+        assert len(results) == 1 and results[0][1] is False
+        # El fragmento creado durante el intento fallido también debe haberse limpiado
+        assert not (temp_dir / "nuevo [DT9WhHNnl6g].mp4.part-Frag194").exists()
+        # Los fragmentos de otro vídeo distinto no se tocan
+        assert frag_other.exists()
+
+    def test_diagnostic_engine_errno2_rule(self):
+        err = (
+            "Unable to download video: [Errno 2] No such file or directory: "
+            "'C:\\Users\\Lucas\\Downloads\\MediaPlatform\\portable_data\\temp\\"
+            "29-N en directo: la noche electoral con Miguel Anxo Bastos [1920x1080] [DT9WhHNnl6g].mp4.part-Frag193'"
+        )
+        causa, sol = DiagnosticEngine.analyze_error(err)
+        assert "errno 2" in causa.lower()
+        assert "windows" in sol.lower()
+        assert "max_path" in sol.lower() or "longitud" in sol.lower()
+        assert "portable_data/temp" in sol.lower()
+
+

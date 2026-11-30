@@ -681,7 +681,7 @@ class SettingsManager:
             "proxy": "",
             "cookies_browser": "",
             "cookies_file": "",
-            "naming_template": "%(title).100s [%(resolution)s] [%(id)s].%(ext)s",
+            "naming_template": "%(title).80s [%(resolution)s] [%(id)s].%(ext)s",
             "auto_organize": False,
             "skip_duplicates": True,
             "overwrite_existing": False,
@@ -938,7 +938,7 @@ class SecurityGuard:
 
     @classmethod
     def sanitize_naming_template(cls, template: str) -> str:
-        default_tmpl = "%(title).100s [%(resolution)s] [%(id)s].%(ext)s"
+        default_tmpl = "%(title).80s [%(resolution)s] [%(id)s].%(ext)s"
         raw = str(template or "").strip()
         if not raw:
             return default_tmpl
@@ -946,6 +946,8 @@ class SecurityGuard:
             return default_tmpl
         if ".." in raw or os.path.isabs(raw) or re.match(r"^[a-zA-Z]:", raw):
             return default_tmpl
+        # Acotar %(title)s sin límite para evitar superar MAX_PATH en Windows
+        raw = re.sub(r"%\(title\)s\b", "%(title).80s", raw)
         return raw
 
     @classmethod
@@ -1422,6 +1424,14 @@ class DiagnosticEngine:
                 "FFmpeg encontró un error durante el posprocesado o conversión.",
                 f"Detalle de FFmpeg: {str(error_str)[:240]}"
             )
+        if "[errno 2]" in err or "no such file or directory" in err:
+            return (
+                "No se pudo crear o escribir el archivo temporal/destino ([Errno 2] No such file or directory).",
+                "El título del vídeo puede contener caracteres no válidos en Windows (como ':', '?', '*', '\"', '<', '>', '|') "
+                "o la ruta temporal ('portable_data/temp') no pudo crearse o supera el límite de longitud MAX_PATH de Windows (260 caracteres). "
+                "Mueve la carpeta portable a una ruta más corta (ej. C:\\MediaPlatform), acorta la plantilla de nombres en 'Ajustes y Red' "
+                "y pulsa 'Forzar redescarga' para limpiar fragmentos temporales."
+            )
         is_yt_bot_or_auth_hint = (
             "not a bot" in err
             or "sign in to confirm" in err
@@ -1818,6 +1828,65 @@ def is_youtube_url(url: str) -> bool:
     } or host.endswith(".youtube.com")
 
 
+def extract_video_id_from_url(url: str) -> str:
+    """Extrae el identificador de vídeo de enlaces comunes (YouTube watch/shorts/live/embed/youtu.be) para limpieza de temporales."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        path_parts = [p for p in (parsed.path or "").split("/") if p]
+        if host in {"youtu.be", "www.youtu.be"} and path_parts:
+            cand = path_parts[0]
+            if re.fullmatch(r"[A-Za-z0-9_-]{6,32}", cand):
+                return cand
+        if host.endswith("youtube.com") or host.endswith("youtube-nocookie.com"):
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            v_vals = qs.get("v") or []
+            if v_vals and re.fullmatch(r"[A-Za-z0-9_-]{6,32}", v_vals[0]):
+                return v_vals[0]
+            if len(path_parts) >= 2 and path_parts[0] in {"shorts", "live", "embed", "v"}:
+                cand = path_parts[1]
+                if re.fullmatch(r"[A-Za-z0-9_-]{6,32}", cand):
+                    return cand
+    except Exception:
+        pass
+    return ""
+
+
+def cleanup_orphan_temp_fragments(video_id: str = "", temp_dir: str = "") -> int:
+    """
+    Elimina archivos temporales huérfanos (.part, .part-Frag*, .ytdl) de un video_id concreto
+    dentro de portable_data/temp para evitar conflictos al reintentar o forzar redescarga.
+    """
+    vid = str(video_id or "").strip()
+    if len(vid) < 4:
+        return 0
+    target_dir = str(temp_dir or "").strip() or os.path.join(get_portable_data_dir(), "temp")
+    if not os.path.isdir(target_dir):
+        return 0
+
+    removed = 0
+    try:
+        for entry in os.listdir(target_dir):
+            if vid not in entry:
+                continue
+            low = entry.lower()
+            if ".part" not in low and "-frag" not in low and not low.endswith(".ytdl"):
+                continue
+            full_path = os.path.join(target_dir, entry)
+            if os.path.isfile(full_path):
+                try:
+                    os.remove(full_path)
+                    removed += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return removed
+
+
 def build_ydl_opts(
     config: dict | None = None,
     *,
@@ -1828,8 +1897,8 @@ def build_ydl_opts(
     """
     Constructor único y centralizado de ydl_opts compartido entre el Inspector Multimedia,
     el Worker de Cola, el extractor de transcripciones y SmartSponsorDetector.
-    Aplica exclusión mutua estricta entre cookiefile y cookiesfrombrowser y configura
-    soporte EJS + player_client compatibles para YouTube (yt-dlp 2026+).
+    Aplica exclusión mutua estricta entre cookiefile y cookiesfrombrowser, saneamiento
+    de nombres compatible con Windows y soporte EJS + player_client para YouTube (yt-dlp 2026+).
     """
     if config is None:
         cfg = {}
@@ -1852,6 +1921,31 @@ def build_ydl_opts(
     ydl_opts.setdefault("socket_timeout", 15)
     ydl_opts.setdefault("color", "no_color")
     ydl_opts.setdefault("logger", _YtdlpSilentLogger())
+    ydl_opts["windowsfilenames"] = True
+    ydl_opts.setdefault("restrictfilenames", False)
+
+    if "outtmpl" not in ydl_opts:
+        ydl_opts["outtmpl"] = {
+            "default": SecurityGuard.sanitize_naming_template(cfg.get("naming_template"))
+        }
+
+    # Asegurar existencia de rutas configuradas y acotar longitud de nombre ante MAX_PATH en Windows
+    paths_cfg = ydl_opts.get("paths")
+    if isinstance(paths_cfg, dict):
+        max_dir_len = 0
+        for p_key in ("temp", "home"):
+            p_val = str(paths_cfg.get(p_key) or "").strip()
+            if p_val and "%(" not in p_val:
+                try:
+                    os.makedirs(p_val, exist_ok=True)
+                except OSError:
+                    pass
+                max_dir_len = max(max_dir_len, len(p_val))
+        if os.name == "nt" and max_dir_len > 0 and "trim_file_name" not in ydl_opts:
+            # Reservar margen para sufijos .f137.mp4.part-Frag9999 bajo el límite MAX_PATH (260)
+            safe_budget = max(40, 215 - max_dir_len)
+            if safe_budget < 120:
+                ydl_opts["trim_file_name"] = safe_budget
 
     # Caché portable para componentes EJS (desactivada en modo privacidad estricta)
     if bool(cfg.get("privacy_mode", False)):

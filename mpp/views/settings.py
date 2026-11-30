@@ -43,7 +43,7 @@ def build_settings_view(win) -> QScrollArea:
     win.lbl_tpl_setting = QLabel(tr("settings.lbl_template"))
     win.lbl_tpl_setting.setObjectName("FieldLabel")
     ogrid.addWidget(win.lbl_tpl_setting, 1, 0)
-    win.input_template = QLineEdit("%(title).100s [%(resolution)s] [%(id)s].%(ext)s")
+    win.input_template = QLineEdit("%(title).80s [%(resolution)s] [%(id)s].%(ext)s")
     win.input_template.setMinimumHeight(34)
     ogrid.addWidget(win.input_template, 1, 1)
 

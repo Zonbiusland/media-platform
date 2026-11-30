@@ -14,7 +14,7 @@
   "proxy": "",
   "cookies_browser": "",
   "cookies_file": "",
-  "naming_template": "%(title).100s [%(resolution)s] [%(id)s].%(ext)s",
+  "naming_template": "%(title).80s [%(resolution)s] [%(id)s].%(ext)s",
   "auto_organize": false,
   "skip_duplicates": true,
   "clip_monitor": false,

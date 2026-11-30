@@ -156,7 +156,7 @@ class SelectionDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    APP_VERSION = "1.2.0"
+    APP_VERSION = "1.2.1"
 
     PAGE_META_KEYS = [
         ("capture", "nav.capture", "nav.capture_desc"),
@@ -984,7 +984,7 @@ class MainWindow(QMainWindow):
             self.ux_cookies_file_edit.blockSignals(False)
         if hasattr(self, "_sync_cookies_controls_state") and callable(self._sync_cookies_controls_state):
             self._sync_cookies_controls_state()
-        self.input_template.setText(d.get("naming_template", "%(title).100s [%(resolution)s] [%(id)s].%(ext)s"))
+        self.input_template.setText(d.get("naming_template", "%(title).80s [%(resolution)s] [%(id)s].%(ext)s"))
         self.chk_auto_org.setChecked(bool(d.get("auto_organize", False)))
         self.chk_skip_dup.setChecked(bool(d.get("skip_duplicates", True)))
         if hasattr(self, "chk_overwrite_existing") and self.chk_overwrite_existing is not None:
@@ -1068,7 +1068,7 @@ class MainWindow(QMainWindow):
             "split_chapters": self.chk_split_chapters.isChecked(),
             "live_from_start": self.chk_live_start.isChecked(),
             "loudnorm": self.chk_loudnorm.isChecked(),
-            "naming_template": self.input_template.text().strip() or "%(title).100s [%(resolution)s] [%(id)s].%(ext)s",
+            "naming_template": self.input_template.text().strip() or "%(title).80s [%(resolution)s] [%(id)s].%(ext)s",
             "auto_organize": self.chk_auto_org.isChecked(),
             "skip_duplicates": self.chk_skip_dup.isChecked(),
             "overwrite_existing": self.chk_overwrite_existing.isChecked() if hasattr(self, "chk_overwrite_existing") else False,
@@ -1694,6 +1694,9 @@ class MainWindow(QMainWindow):
                     cfg["overwrite_existing"] = True
                     cfg["force_overwrite"] = True
                     cfg["skip_duplicates"] = False
+                    vid_for_clean = extract_video_id_from_url(info.get("url", ""))
+                    if vid_for_clean:
+                        cleanup_orphan_temp_fragments(vid_for_clean)
                 info["config"] = cfg
                 row = self._find_row_by_task_id(tid)
                 if row >= 0:
