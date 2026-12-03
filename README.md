@@ -1,31 +1,38 @@
-# Media Platform — Studio Master v1.0.0 (Dragon Forge)
+# Media Platform — Studio Master v1.2.2 (Dragon Forge)
 
-[![Version: v1.0.0](https://img.shields.io/badge/Version-v1.0.0-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
+[![Version: v1.2.2](https://img.shields.io/badge/Version-v1.2.2-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-red.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![PySide6](https://img.shields.io/badge/UI-PySide6%20(LGPLv3)-green.svg)](https://wiki.qt.io/Qt_for_Python)
 
-> **[English](#english-documentation-v100)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v100)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
+> **[English](#english-documentation-v122)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v122)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
 
 ---
 
-## English Documentation (v1.0.0)
+## English Documentation (v1.2.2)
 
-**Media Platform v1.0.0 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, and lossless post-processing.
+**Media Platform v1.2.2 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, and lossless post-processing.
 
 ### 1. Key Features
 
+* **All-in-One Portable Builds (Zero External Installs):** Release packages bundle `FFmpeg`/`FFprobe`, the official **Deno** JS runtime (`MIT`, SHA-256 verified, auto-prepended to `PATH` from `_internal/` and `portable_data/bin/`), and `yt-dlp[default]` + `yt-dlp-ejs` so YouTube EJS signature solving works out of the box without installing Python, FFmpeg, Deno, or Node.js.
 * **Bilingual UI (`English` / `Español`):** Auto-detects your OS locale (`QLocale.system().name()`) on first run and switches languages live via external JSON catalogs (`locales/`).
 * **Simple & Advanced Modes:** Starts in clean **Simple Mode** (URL/search bar, preview, quality/format picker, output folder, Download) and toggles instantaneously to **Advanced Mode** (fragment threads, subtitles, SponsorBlock + local SmartSponsor transcript cutter, time trim, chapters, `-14 LUFS`, live DVR).
-* **Smart Queue & Safe Defaults:** Non-destructive defaults (`SponsorBlock`, `SmartSponsor`, `LUFS`, and full-playlist auto-downloads off by default), `2` concurrent downloads (`4` fragment threads), explicit `Already downloaded (skipped)` status, optional `--force-overwrites` / **Force re-download**, and one-click **Show file**.
-* **Local Library & FFmpeg Lab:** Indexed SQLite (`WAL` mode) history with `SHA-256` file checks, lossless `.mp4`/`.mkv` remuxing, Discord/WhatsApp size-target compression (`< 10/25/50 MB`), and audio extraction/normalization.
-* **Security & Clean Lifecycle:** SSRF / DNS-rebinding guard (`SecurityGuard`), Zip-Slip defense, `SHA-256`-verified PyPI `yt-dlp` hot-swap updates, and clean child-process shutdown (`ProcessAndThreadRegistry`).
+* **Unified `yt-dlp` Engine & Strict Cookie Priority:** Shared [`build_ydl_opts`](mpp/core.py) builder across Media Inspector, Transfer Queue, Transcript Extractor, and SmartSponsorDetector:
+  * Strict mutual exclusion between external `cookies.txt` and browser cookies (when a valid `cookies.txt` is configured, the browser selector is visually disabled and `cookiesfrombrowser` is never passed; selecting `Ninguno` persists `""`).
+  * Automatic UTF-8 BOM sanitization for `cookies.txt` and privacy-safe YouTube session validation (`LOGIN_INFO`/`SAPISID`) logged in the queue console.
+  * YouTube 2026+ support with `remote_components=["ejs:github"]`, `js_runtimes={"deno": {}, "node": {}}`, and compatible `player_client=["tv", "web_safari", "web"]`.
+* **Resilient Fragmented Downloads & Windows Path Safety:**
+  * Built-in resilience for long YouTube VODs and livestreams: `skip_unavailable_fragments=True`, `retries=15`, `fragment_retries=15`, `file_access_retries=5`, and automatic `concurrent_fragment_downloads=1` when using YouTube cookies to prevent mid-stream `403` / fragment failures.
+  * Cross-platform filename safety (`windowsfilenames=True`, `restrictfilenames=False` to preserve accents/spaces while sanitizing forbidden Windows chars), bounded `%(title).80s` default template, dynamic Windows `MAX_PATH` guard, and automatic cleanup of orphan `.part` / `.part-Frag*` files on failure or **Force re-download**.
+* **Smart Queue, Local Library & FFmpeg Lab:** Non-destructive defaults (`SponsorBlock`, `SmartSponsor`, `LUFS`, and full-playlist auto-downloads off by default), explicit `Already downloaded (skipped)` status, **Force re-download** (`--force-overwrites`), one-click **Show file**, indexed SQLite (`WAL` mode) history with `SHA-256` verification, lossless `.mp4`/`.mkv` remuxing, and Discord/WhatsApp size-target compression (`< 10/25/50 MB`).
+* **Diagnostics, Security & Clean Lifecycle:** Smart error diagnostics (YouTube anti-bot vs. browser cookie locks, `No video formats found!`, Netscape `cookies.txt` format errors, Windows `[Errno 2]`, and live `Deno`/`Node.js` detection in **System & Security**), SSRF / DNS-rebinding guard (`SecurityGuard`), Zip-Slip defense, `SHA-256`-verified PyPI `yt-dlp` hot-swap updates with rollback, and clean child-process shutdown (`ProcessAndThreadRegistry`).
 
 ### 2. Quick Start
 
 #### Option A — Portable Releases (Recommended)
-Download ready-to-use packages from **[GitHub Releases](https://github.com/Zonbiusland/media-platform/releases)** (no Python installation required; bundles `FFmpeg`/`FFprobe`, `locales/`, and `mpp/assets/`):
-* **Windows (64-bit):** Extract `MediaPlatform-Windows-x64.zip` and double-click **`MediaPlatform.exe`**.
+Download ready-to-use self-contained packages from **[GitHub Releases](https://github.com/Zonbiusland/media-platform/releases)** (no external software required; bundles `FFmpeg`/`FFprobe`, `Deno`, `yt-dlp-ejs`, `locales/`, and `mpp/assets/`):
+* **Windows (64-bit):** Extract `MediaPlatform-Windows-x64.zip` (preferably to a short path like `C:\MediaPlatform`) and double-click **`MediaPlatform.exe`**.
 * **GNU/Linux (64-bit):**
   ```bash
   tar -xzf MediaPlatform-Linux-x64.tar.gz
@@ -59,40 +66,44 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python descargador_definitivo.pyw
 ```
+> **Note when running from source:** Install `FFmpeg`/`FFprobe` and `Deno` (≥ 2.3.0) or `Node.js` (≥ 22) in your system `PATH`, or drop their binaries into `portable_data/bin/`.
 
 ### 3. Quick Help / FAQ
 
 * **Where is `portable_data/` stored?**
-  Directly alongside the executable (`MediaPlatform.exe` / `MediaPlatform`) or inside the project root when running from source. It holds `settings.json`, `media_library.db`, hot-swapped `plugins/`, `bin/` (`ffmpeg`/`ffprobe`), and `temp/`. Deleting or moving the folder keeps everything self-contained.
-* **How do I update `yt-dlp` and `FFmpeg`?**
+  Directly alongside the executable (`MediaPlatform.exe` / `MediaPlatform`) or inside the project root when running from source. It holds `settings.json`, `media_library.db`, hot-swapped `plugins/`, `bin/` (`ffmpeg`/`ffprobe`/`deno`), `cache/` (portable EJS cache, disabled in strict privacy mode), and `temp/`. Deleting or moving the folder keeps everything self-contained.
+* **How do I update `yt-dlp`, `FFmpeg`, and `Deno`?**
   * **`yt-dlp`:** Open **System & Security → Update yt-dlp Engine Now** (or keep auto-update enabled). It downloads the official PyPI wheel, verifies its `SHA-256` digest, installs it into `portable_data/plugins/`, and supports one-click rollback.
-  * **`FFmpeg` / `FFprobe`:** Portable builds already bundle them in `portable_data/bin/`. When running from source or replacing them manually, install FFmpeg system-wide (`PATH`) or drop updated binaries into `portable_data/bin/`.
-* **What should I do if a video fails to download?**
-  1. Run **Update yt-dlp Engine Now** in **System & Security** (fixes most platform extractor changes).
-  2. For age-restricted, login-required, or HTTP `429` links, select your browser or a Netscape `cookies.txt` file under **Settings & Network** (or configure an HTTP/SOCKS5 proxy).
-  3. Reduce queue concurrency (`1`–`2`) or try **Web Sniffer** for direct `.m3u8`/`.mpd` streams. If the file already exists on disk (`Already downloaded (skipped)`), enable **Overwrite existing files** or use **Force re-download** in the queue.
+  * **`FFmpeg` / `FFprobe` / `Deno`:** Portable builds already bundle them in `_internal/` and `portable_data/bin/`. Check **System & Security** to confirm all three are detected.
+* **What should I do if YouTube shows an anti-bot check (`Sign in to confirm you're not a bot`)?**
+  1. Open a **private / incognito window**, sign in to YouTube, navigate to `https://www.youtube.com/robots.txt`, export a Netscape `cookies.txt` file (e.g. with *Get cookies.txt LOCALLY*), and **close that private window without signing out** (this prevents YouTube from rotating/invalidating your `LOGIN_INFO` cookie).
+  2. Load that file in **Settings & Network → External cookies.txt file** (the browser dropdown is automatically disabled to prevent browser-database lock errors).
+  3. Check the `[Cookies]` and `[yt-dlp]` messages in the **Transfer Queue** log for instant diagnostics.
+* **What if a download stops or already exists?**
+  Use **Force re-download** in the queue — it automatically wipes orphaned `.part` / `.part-Frag*` files for that video from `portable_data/temp/` and starts cleanly with `--force-overwrites`.
 
 ### 4. Project Structure, Tests (`pytest`) & Adding a Language
 
 ```text
 media-platform/
-├── descargador_definitivo.pyw   # Entry point & SSL/plugin bootstrap
-├── locales/                     # External JSON catalogs (en.json, es.json)
+├── descargador_definitivo.pyw               # Entry point & SSL/PATH/plugin bootstrap
+├── locales/                                 # External JSON catalogs (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py              # Package exports & version (1.0.0)
-│   ├── core.py                  # Settings, SecurityGuard, SQLite, FFmpeg & engine updater
-│   ├── workers.py               # Async QThread workers (yt-dlp, SmartSponsor, FFmpeg)
-│   ├── themes.py                # Dragon Forge / ergonomic QSS & asset loader
-│   ├── i18n.py                  # Locale detection & translation loader
-│   ├── ui.py                    # MainWindow & controller logic
-│   ├── assets/                  # Dragon Forge visual assets
-│   └── views/                   # Modular UI tabs (capturer, queue, library, ffmpeg_lab, settings)
-└── tests/                       # Automated pytest suite (54 tests)
-    ├── test_database.py         # SQLite WAL & strict privacy mode
-    ├── test_engine_update.py    # Hot-swap SHA-256, rollback, retry & overwrite flags
-    ├── test_i18n.py             # JSON parity, placeholders, locale detection & safe defaults
-    ├── test_security.py         # SSRF, redirect, Zip-Slip & path/template sanitization
-    └── test_sponsor_detector.py # Offline VTT/SRT SmartSponsor transcript detection
+│   ├── __init__.py                          # Package exports & version (1.2.2)
+│   ├── core.py                              # Settings, build_ydl_opts, SecurityGuard, SQLite, FFmpeg, Diagnostics
+│   ├── workers.py                           # Async QThread workers (yt-dlp, SmartSponsor, FFmpeg)
+│   ├── themes.py                            # Dragon Forge / ergonomic QSS & asset loader
+│   ├── i18n.py                              # Locale detection & translation loader
+│   ├── ui.py                                # MainWindow & controller logic
+│   ├── assets/                              # Dragon Forge visual assets
+│   └── views/                               # Modular UI tabs (capturer, queue, library, ffmpeg_lab, settings)
+└── tests/                                   # Automated pytest suite (77 tests)
+    ├── test_cookies_and_youtube_opts.py     # Cookie priority, EJS/YouTube clients, BOM, Windows filenames & resilience
+    ├── test_database.py                     # SQLite WAL & strict privacy mode
+    ├── test_engine_update.py                # Hot-swap SHA-256, rollback, retry & overwrite flags
+    ├── test_i18n.py                         # JSON parity, placeholders, locale detection & safe defaults
+    ├── test_security.py                     # SSRF, redirect, Zip-Slip & path/template sanitization
+    └── test_sponsor_detector.py             # Offline VTT/SRT SmartSponsor transcript detection
 ```
 
 * **Run the test suite:**
@@ -107,23 +118,30 @@ media-platform/
 
 ---
 
-## Documentación en Español (v1.0.0)
+## Documentación en Español (v1.2.2)
 
-**Media Platform v1.0.0 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y multiplataforma (Windows y GNU/Linux), diseñada con foco en privacidad, seguridad y posprocesado sin pérdida.
+**Media Platform v1.2.2 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube y posprocesado sin pérdida.
 
 ### 1. Características principales
 
+* **Paquetes portables 100% autocontenidos (sin instalar nada extra):** Las Releases ya integran `FFmpeg`/`FFprobe`, el runtime JS oficial **Deno** (`MIT`, verificado por SHA-256 y añadido automáticamente al `PATH` desde `_internal/` y `portable_data/bin/`) y `yt-dlp[default]` + `yt-dlp-ejs` para descifrar firmas EJS de YouTube sin tener que instalar Python, FFmpeg, Deno ni Node.js.
 * **Interfaz bilingüe (`Español` / `English`):** Detecta el idioma del sistema al iniciar (`QLocale.system().name()`) y permite cambiarlo en caliente desde la cabecera o ajustes mediante catálogos JSON (`locales/`).
 * **Modo Simple y Modo Avanzado:** Arranca en **Modo Simple** (barra de enlace/búsqueda, vista previa, selector de calidad/formato, carpeta y Descargar) y cambia al instante a **Modo Avanzado** (hilos por fragmento, subtítulos, SponsorBlock + SmartSponsor local, recorte temporal, capítulos, `-14 LUFS` y DVR).
-* **Cola inteligente y valores seguros:** Filtros destructivos desactivados por defecto (`SponsorBlock`, `SmartSponsor`, `LUFS` y listas completas), `2` descargas simultáneas (`4` hilos por vídeo), estado claro `Ya descargado (omitido)`, opción `--force-overwrites` / **Forzar redescarga** y botón directo **Mostrar archivo**.
-* **Videoteca SQLite y Laboratorio FFmpeg:** Historial indexado (`WAL`) con verificación `SHA-256`, remultiplexado `.mp4`/`.mkv` sin pérdida, compresión por tamaño objetivo (`< 10/25/50 MB` para Discord/WhatsApp) y extracción/normalización de audio.
-* **Seguridad y ciclo de vida limpio:** Protección anti-SSRF / DNS-rebinding (`SecurityGuard`), defensa Zip-Slip, actualización en caliente de `yt-dlp` desde PyPI con verificación `SHA-256` y cierre ordenado de subprocesos (`ProcessAndThreadRegistry`).
+* **Constructor unificado de `yt-dlp` y prioridad estricta de `cookies.txt`:** Función compartida [`build_ydl_opts`](mpp/core.py) para el Inspector Multimedia, la Cola de Transferencias, el Extractor de Guiones y SmartSponsorDetector:
+  * Exclusión mutua estricta entre `cookies.txt` y navegador: al cargar un `cookies.txt` válido se deshabilita visualmente el desplegable de navegador y nunca se envía `cookiesfrombrowser`; al seleccionar `Ninguno` se guarda `""`.
+  * Limpieza automática de BOM UTF-8 en `cookies.txt` y comprobación segura de sesión YouTube (`LOGIN_INFO`/`SAPISID`) visible en el registro de la cola.
+  * Compatibilidad YouTube 2026+ con `remote_components=["ejs:github"]`, `js_runtimes={"deno": {}, "node": {}}` y `player_client=["tv", "web_safari", "web"]`.
+* **Resiliencia en directos/VODs largos y nombres seguros en Windows:**
+  * Opciones de resiliencia integradas: `skip_unavailable_fragments=True`, `retries=15`, `fragment_retries=15`, `file_access_retries=5` y limitación automática a `concurrent_fragment_downloads=1` cuando se usan cookies de YouTube para evitar bloqueos `403` o caídas a mitad de descarga.
+  * Saneamiento compatible con Windows (`windowsfilenames=True`, `restrictfilenames=False` para conservar tildes y espacios saneando `:`, `?`, `*`, `"`, `<`, `>`, `|`, `/`, `\`), plantilla por defecto acotada `%(title).80s`, protección dinámica frente a `MAX_PATH` en Windows y limpieza automática de fragmentos huérfanos `.part` / `.part-Frag*` al fallar o al pulsar **Forzar redescarga**.
+* **Cola inteligente, Videoteca SQLite y Laboratorio FFmpeg:** Valores no destructivos por defecto (`SponsorBlock`, `SmartSponsor`, `LUFS` y listas completas desactivados), estado explícito `Ya descargado (omitido)`, **Forzar redescarga** (`--force-overwrites`), botón directo **Mostrar archivo**, historial SQLite (`WAL`) con `SHA-256`, remultiplexado `.mp4`/`.mkv` sin pérdida y compresión por tamaño objetivo (`< 10/25/50 MB` para Discord/WhatsApp).
+* **Diagnóstico, seguridad y ciclo de vida limpio:** Diagnóstico específico para bloqueo anti-bot de YouTube (sin falsos avisos de cookies del navegador ni auto-update falso), `No video formats found!`, `cookies.txt` no Netscape, `[Errno 2]` de Windows y detección de `Runtime JS (Deno / Node)` en **Sistema y Seguridad**; protección anti-SSRF / DNS-rebinding (`SecurityGuard`), defensa Zip-Slip, actualización en caliente de `yt-dlp` con `SHA-256` y rollback, y cierre ordenado de subprocesos (`ProcessAndThreadRegistry`).
 
 ### 2. Guía rápida de uso
 
 #### Opción A — Paquetes portables (Recomendado)
-Descarga el paquete listo para usar desde **[GitHub Releases](https://github.com/Zonbiusland/media-platform/releases)** (sin instalar Python; incluye `FFmpeg`/`FFprobe`, `locales/` y `mpp/assets/`):
-* **Windows (64 bits):** Descomprime `MediaPlatform-Windows-x64.zip` y ejecuta **`MediaPlatform.exe`**.
+Descarga el paquete listo para usar desde **[GitHub Releases](https://github.com/Zonbiusland/media-platform/releases)** (sin instalar nada adicional; incluye `FFmpeg`/`FFprobe`, `Deno`, `yt-dlp-ejs`, `locales/` y `mpp/assets/`):
+* **Windows (64 bits):** Descomprime `MediaPlatform-Windows-x64.zip` (recomendado en una ruta corta como `C:\MediaPlatform`) y ejecuta **`MediaPlatform.exe`**.
 * **GNU/Linux (64 bits):**
   ```bash
   tar -xzf MediaPlatform-Linux-x64.tar.gz
@@ -157,40 +175,44 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python descargador_definitivo.pyw
 ```
+> **Nota al ejecutar desde fuente:** Instala `FFmpeg`/`FFprobe` y `Deno` (≥ 2.3.0) o `Node.js` (≥ 22) en el `PATH` del sistema, o coloca los binarios en `portable_data/bin/`.
 
 ### 3. Ayuda rápida / FAQ
 
 * **¿Dónde se guarda `portable_data/`?**
-  Junto al ejecutable (`MediaPlatform.exe` / `MediaPlatform`) o en la raíz del proyecto si ejecutas desde fuente. Contiene `settings.json`, `media_library.db`, `plugins/`, `bin/` (`ffmpeg`/`ffprobe`) y `temp/`.
-* **¿Cómo se actualizan `yt-dlp` y `FFmpeg`?**
+  Junto al ejecutable (`MediaPlatform.exe` / `MediaPlatform`) o en la raíz del proyecto si ejecutas desde fuente. Contiene `settings.json`, `media_library.db`, `plugins/`, `bin/` (`ffmpeg`/`ffprobe`/`deno`), `cache/` (caché portable EJS, desactivada en modo privacidad estricta) y `temp/`.
+* **¿Cómo se actualizan `yt-dlp`, `FFmpeg` y `Deno`?**
   * **`yt-dlp`:** Desde **Sistema y Seguridad → Actualizar Motor yt-dlp Ahora** (o con auto-actualización activa). Descarga el wheel oficial de PyPI, valida su `SHA-256`, lo instala en `portable_data/plugins/` y permite rollback en un clic.
-  * **`FFmpeg` / `FFprobe`:** Los paquetes portables ya los incluyen en `portable_data/bin/`. Desde código fuente o para actualizarlos manualmente, instálalos en el sistema (`PATH`) o copia los binarios dentro de `portable_data/bin/`.
-* **¿Qué hago si falla la descarga de un vídeo?**
-  1. Pulsa **Actualizar Motor yt-dlp Ahora** en **Sistema y Seguridad** (resuelve la mayoría de cambios en plataformas).
-  2. Para vídeos con restricción de edad, sesión o error HTTP `429`, selecciona las cookies de tu navegador o un archivo `cookies.txt` (Netscape) en **Ajustes y Red** (o configura un proxy HTTP/SOCKS5).
-  3. Reduce la concurrencia (`1`–`2`) o prueba **Cazador Web** para flujos directos `.m3u8`/`.mpd`. Si aparece `Ya descargado (omitido)`, activa **Sobrescribir archivos ya descargados** o usa **Forzar redescarga** en la cola.
+  * **`FFmpeg` / `FFprobe` / `Deno`:** Los paquetes portables ya los incluyen en `_internal/` y `portable_data/bin/`. Puedes comprobar en **Sistema y Seguridad** que todos aparecen detectados.
+* **¿Qué hago si YouTube pide verificación anti-bot (`Sign in to confirm you're not a bot`)?**
+  1. Abre una **ventana privada / incógnito**, inicia sesión en YouTube, entra en `https://www.youtube.com/robots.txt`, exporta `cookies.txt` en formato Netscape (p. ej. con *Get cookies.txt LOCALLY*) y **cierra esa ventana privada sin cerrar sesión** (así evitas que YouTube rote e invalide la cookie `LOGIN_INFO`).
+  2. Carga el archivo en **Ajustes y Red → Archivo cookies.txt externo** (el selector de navegador se deshabilita automáticamente para evitar bloqueos de base de datos del navegador).
+  3. Revisa las líneas `[Cookies]` y `[yt-dlp]` en el **Registro de Descarga** de la cola para diagnóstico inmediato.
+* **¿Qué hago si una descarga se corta o ya existe?**
+  Usa **Forzar redescarga** en la cola: limpia automáticamente los `.part` / `.part-Frag*` huérfanos de ese vídeo en `portable_data/temp/` y reinicia desde cero con `--force-overwrites`.
 
 ### 4. Estructura del proyecto, `pytest` y añadir un idioma
 
 ```text
 media-platform/
-├── descargador_definitivo.pyw   # Punto de entrada y arranque SSL/plugins
-├── locales/                     # Catálogos JSON externos (en.json, es.json)
+├── descargador_definitivo.pyw               # Punto de entrada y arranque SSL/PATH/plugins
+├── locales/                                 # Catálogos JSON externos (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py              # Exportación del paquete y versión (1.0.0)
-│   ├── core.py                  # Ajustes, SecurityGuard, SQLite, FFmpeg y actualizador
-│   ├── workers.py               # Hilos QThread (yt-dlp, SmartSponsor, FFmpeg)
-│   ├── themes.py                # Temas Dragon Forge / ergonómicos y carga de activos
-│   ├── i18n.py                  # Detección de idioma y gestor de traducciones
-│   ├── ui.py                    # MainWindow y coordinador de interfaz
-│   ├── assets/                  # Activos visuales Dragon Forge
-│   └── views/                   # Vistas modulares (capturer, queue, library, ffmpeg_lab, settings)
-└── tests/                       # Suite automatizada pytest (54 tests)
-    ├── test_database.py         # SQLite WAL y modo privacidad estricta
-    ├── test_engine_update.py    # Hot-swap SHA-256, rollback, reintento y sobrescritura
-    ├── test_i18n.py             # Paridad JSON, marcadores, idioma y valores seguros
-    ├── test_security.py         # SSRF, redirecciones, Zip-Slip y sanitización de rutas
-    └── test_sponsor_detector.py # Detección offline VTT/SRT de SmartSponsor
+│   ├── __init__.py                          # Exportación del paquete y versión (1.2.2)
+│   ├── core.py                              # Ajustes, build_ydl_opts, SecurityGuard, SQLite, FFmpeg y Diagnóstico
+│   ├── workers.py                           # Hilos QThread (yt-dlp, SmartSponsor, FFmpeg)
+│   ├── themes.py                            # Temas Dragon Forge / ergonómicos y carga de activos
+│   ├── i18n.py                              # Detección de idioma y gestor de traducciones
+│   ├── ui.py                                # MainWindow y coordinador de interfaz
+│   ├── assets/                              # Activos visuales Dragon Forge
+│   └── views/                               # Vistas modulares (capturer, queue, library, ffmpeg_lab, settings)
+└── tests/                                   # Suite automatizada pytest (77 tests)
+    ├── test_cookies_and_youtube_opts.py     # Prioridad cookies, EJS/YouTube, BOM, nombres Windows y resiliencia
+    ├── test_database.py                     # SQLite WAL y modo privacidad estricta
+    ├── test_engine_update.py                # Hot-swap SHA-256, rollback, reintento y sobrescritura
+    ├── test_i18n.py                         # Paridad JSON, marcadores, idioma y valores seguros
+    ├── test_security.py                     # SSRF, redirecciones, Zip-Slip y sanitización de rutas
+    └── test_sponsor_detector.py             # Detección offline VTT/SRT de SmartSponsor
 ```
 
 * **Ejecutar los tests (`pytest`):**
