@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.0) — Paquete de Vistas Modulares (GPLv3+)
+# Media Platform (Studio Master v1.3.1) — Paquete de Vistas Modulares (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from ..core import *
 from ..themes import *
@@ -28,7 +28,12 @@ def wrap_page_in_scroll(content_widget: QWidget) -> QScrollArea:
 
 
 from .capturer import build_capturer_view
-from .queue import build_queue_view, create_queue_progress_bar, set_queue_bar_completed
+from .queue import (
+    build_queue_view,
+    create_queue_progress_bar,
+    set_queue_bar_completed,
+    set_queue_row_status_widget,
+)
 from .library import build_library_view
 from .ffmpeg_lab import build_ffmpeg_lab_view
 from .settings import build_settings_view, build_security_view
@@ -45,6 +50,7 @@ __all__ = [
     "build_queue_view",
     "create_queue_progress_bar",
     "set_queue_bar_completed",
+    "set_queue_row_status_widget",
     "build_library_view",
     "build_ffmpeg_lab_view",
     "build_settings_view",

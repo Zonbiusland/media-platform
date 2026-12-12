@@ -876,6 +876,8 @@ class ErgonomicThemeEngine:
             pbar_bg = bg_inp
             pbar_bd_dark = QColor(border).darker(130).name()
             pbar_bd_light = border
+            table_sel_bg = "#EFE3D6"
+            table_sel_fg = txt
         else:
             danger_bg = "#3A1D22"
             danger_fg = "#FCA5A5"
@@ -908,6 +910,8 @@ class ErgonomicThemeEngine:
             pbar_bg = "#0D0709" if is_df else bg_inp
             pbar_bd_dark = "#3A2414"
             pbar_bd_light = "#8C6239"
+            table_sel_bg = "#2E2127" if is_df else QColor(bg_inp).lighter(115).name()
+            table_sel_fg = txt
 
         return f"""
         QMainWindow, QDialog, QMessageBox, QColorDialog, QFileDialog {{
@@ -1665,12 +1669,16 @@ class ErgonomicThemeEngine:
             border: 1px solid {border};
             border-radius: 8px;
             gridline-color: {border};
-            selection-background-color: {accent};
-            selection-color: #FFFFFF;
+            selection-background-color: {table_sel_bg};
+            selection-color: {table_sel_fg};
             outline: none;
         }}
         QTableWidget::item {{
             padding: 6px 8px;
+        }}
+        QTableWidget::item:selected {{
+            background-color: {table_sel_bg};
+            color: {table_sel_fg};
         }}
         QHeaderView::section {{
             background-color: {bg_side};

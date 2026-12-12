@@ -331,7 +331,7 @@ class EngineHotSwapManager:
             try:
                 req = urllib.request.Request(
                     "https://pypi.org/pypi/yt-dlp/json",
-                    headers={"User-Agent": "MediaPlatform/1.3.0"}
+                    headers={"User-Agent": "MediaPlatform/1.3.1"}
                 )
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     data = json.loads(resp.read(5 * 1024 * 1024).decode("utf-8"))
@@ -353,7 +353,7 @@ class EngineHotSwapManager:
                 if len(expected_sha256) != 64 or not all(c in "0123456789abcdef" for c in expected_sha256):
                     return False, "PyPI no proporcionó un hash SHA-256 válido para verificar el paquete."
 
-                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.3.0"})
+                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.3.1"})
                 hasher = hashlib.sha256()
                 downloaded = 0
                 with urllib.request.urlopen(req_whl, timeout=25) as resp_whl, open(tmp_whl, "wb") as out_f:
@@ -503,7 +503,7 @@ class EngineHotSwapManager:
             curr_ver = str(getattr(yt_dlp.version, "__version__", "") or "").strip()
             req = urllib.request.Request(
                 "https://pypi.org/pypi/yt-dlp/json",
-                headers={"User-Agent": "MediaPlatform/1.3.0"}
+                headers={"User-Agent": "MediaPlatform/1.3.1"}
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
@@ -2061,23 +2061,11 @@ def format_batch_naming_template(
     batch_pad: int = 2,
 ) -> str:
     """
-    Sanea la plantilla de salida y, si el ítem pertenece a un lote numerado,
-    antepone el índice conservando orden (ej. '01 - %(title).80s [%(resolution)s] [%(id)s].%(ext)s').
+    Sanea la plantilla de salida devolviendo el nombre limpio normal del vídeo sin prefijos numéricos
+    ('01 - ', '02 - '). Los parámetros batch_index/batch_pad se conservan por compatibilidad y solo
+    se utilizan como metadatos de progreso del lote en la interfaz.
     """
-    safe_tpl = SecurityGuard.sanitize_naming_template(template)
-    if batch_index is None:
-        return safe_tpl
-    try:
-        idx = int(batch_index)
-    except (TypeError, ValueError):
-        return safe_tpl
-    if idx < 1:
-        return safe_tpl
-    try:
-        pad = max(2, min(6, int(batch_pad or 2)))
-    except (TypeError, ValueError):
-        pad = 2
-    return f"{idx:0{pad}d} - {safe_tpl}"
+    return SecurityGuard.sanitize_naming_template(template)
 
 
 def parse_batch_txt_file(filepath: str, max_urls: int = 1000) -> dict:

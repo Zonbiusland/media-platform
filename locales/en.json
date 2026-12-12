@@ -54,7 +54,7 @@
   "omnibar.transcript_tip": "Download and clean video subtitles into a plain text .txt script",
   "omnibar.import_txt": "Import list (.txt)",
   "omnibar.import_txt_busy": "Importing...",
-  "omnibar.import_txt_tip": "Import a .txt file with URLs (one per line, supports # comments) and enqueue each numbered item",
+  "omnibar.import_txt_tip": "Import a .txt file with URLs (one per line, supports # comments) and enqueue each link while tracking batch progress",
   "omnibar.download": "Download",
   "omnibar.download_tip": "Add the link to the transfer queue with current settings",
 
@@ -216,7 +216,7 @@
   "security.btn_about": "About / GPLv3 License",
   "security.gpl_title": "About / Free Software (GNU GPLv3+)",
   "security.gpl_sub": "Distributed under the GNU General Public License v3.0 or later (SPDX: GPL-3.0-or-later)",
-  "security.gpl_body": "Media Platform v1.3.0 — Copyright (C) 2026 Media Platform Authors & Contributors.\n100% free, auditable software with zero telemetry • Repository: https://github.com/Zonbiusland/media-platform\nIntegrated free software components: PySide6 / Qt6 (LGPLv3) • yt-dlp / yt-dlp-ejs (The Unlicense / Public Domain) • Deno (MIT) • FFmpeg / FFprobe (LGPLv2.1+ / GPLv2+) • optional faster-whisper (MIT) • Dragon Forge artwork (GPLv3+).",
+  "security.gpl_body": "Media Platform v1.3.1 — Copyright (C) 2026 Media Platform Authors & Contributors.\n100% free, auditable software with zero telemetry • Repository: https://github.com/Zonbiusland/media-platform\nIntegrated free software components: PySide6 / Qt6 (LGPLv3) • yt-dlp / yt-dlp-ejs (The Unlicense / Public Domain) • Deno (MIT) • FFmpeg / FFprobe (LGPLv2.1+ / GPLv2+) • optional faster-whisper (MIT) • Dragon Forge artwork (GPLv3+).",
 
   "diag.header": "SYSTEM ENGINES — Media Platform v{version}",
   "diag.yt_ver": "• Active yt-dlp version        : {version}",

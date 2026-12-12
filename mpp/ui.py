@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.0) — Ventana Principal y Coordinador UI (GPLv3+)
+# Media Platform (Studio Master v1.3.1) — Ventana Principal y Coordinador UI (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from .core import *
 from .i18n import *
@@ -16,6 +16,7 @@ from .views import (
     build_queue_view,
     create_queue_progress_bar,
     set_queue_bar_completed,
+    set_queue_row_status_widget,
     build_library_view,
     build_ffmpeg_lab_view,
     build_settings_view,
@@ -156,7 +157,7 @@ class SelectionDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    APP_VERSION = "1.3.0"
+    APP_VERSION = "1.3.1"
 
     PAGE_META_KEYS = [
         ("capture", "nav.capture", "nav.capture_desc"),
@@ -1325,48 +1326,21 @@ class MainWindow(QMainWindow):
         else:
             kind = "queued"
 
-        item = QTableWidgetItem(status_text)
-        item.setForeground(QBrush(QColor(0, 0, 0, 0)))
-        if tooltip:
-            item.setToolTip(tooltip)
-        self.table_queue.setItem(row, 4, item)
-
-        holder = QWidget()
-        holder.setStyleSheet("background: transparent; border: none;")
-        h_lay = QHBoxLayout(holder)
-        h_lay.setContentsMargins(6, 4, 6, 4)
-        h_lay.setSpacing(6)
-        h_lay.setAlignment(Qt.AlignCenter)
-
-        badge = QLabel(status_text)
-        badge.setObjectName("StatusBadge")
-        badge.setProperty("statusKind", kind)
-        badge.setAlignment(Qt.AlignCenter)
-        if tooltip:
-            badge.setToolTip(tooltip)
-        h_lay.addWidget(badge)
-
-        if kind == "completed":
-            btn_open_item = QPushButton(tr("queue.btn_open_item_folder"))
-            btn_open_item.setObjectName("CompactActionBtn")
-            btn_open_item.setCursor(Qt.PointingHandCursor)
-            btn_open_item.setToolTip(tr("queue.btn_open_item_folder_tip"))
-            target_fp = filepath
-            btn_open_item.clicked.connect(
-                lambda _c=False, fp=target_fp: SecurityGuard.reveal_in_explorer(fp, self.download_dir)
-            )
-            h_lay.addWidget(btn_open_item)
-
-        self.table_queue.setCellWidget(row, 4, holder)
+        set_queue_row_status_widget(
+            self.table_queue,
+            row,
+            status_text=status_text,
+            kind=kind,
+            tooltip=tooltip,
+            filepath=filepath,
+            download_dir=self.download_dir,
+        )
         row_pbar = self._get_row_progress_bar(row)
         if row_pbar is not None:
             if kind == "completed":
                 set_queue_bar_completed(row_pbar, True)
             elif kind in ("queued", "error", "cancelled"):
                 set_queue_bar_completed(row_pbar, False)
-        needed_w = max(245, holder.sizeHint().width() + 14)
-        if self.table_queue.columnWidth(4) < needed_w:
-            self.table_queue.setColumnWidth(4, needed_w)
 
     def _ask_playlist_preference(self, url: str) -> str:
         """Si la URL contiene parámetro de lista (&list=) y chk_playlist está desmarcado, pregunta qué descargar."""
@@ -1712,11 +1686,14 @@ class MainWindow(QMainWindow):
                 if meta.get("title"):
                     item = self.table_queue.item(row, 0)
                     if item:
-                        b_idx = task_record.get("batch_index")
-                        b_pad = max(2, int(task_record.get("batch_pad") or 2))
-                        title_shown = f"{int(b_idx):0{b_pad}d} - {meta['title']}" if b_idx else meta["title"]
+                        prefix = self._format_batch_prefix(
+                            task_record.get("batch_index"),
+                            task_record.get("batch_total"),
+                            task_record.get("batch_pad", 2),
+                        )
+                        title_shown = f"{prefix}{meta['title']}"
                         item.setText(title_shown)
-                        item.setToolTip(title_shown)
+                        item.setToolTip(meta["title"])
                 self.db.add_record(meta)
                 self.refresh_library()
                 self.update_disk_space()

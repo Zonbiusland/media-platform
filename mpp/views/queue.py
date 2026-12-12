@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.0) — Vista de Cola de Transferencias (GPLv3+)
+# Media Platform (Studio Master v1.3.1) — Vista de Cola de Transferencias (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from ..core import *
 from ..themes import *
 from PySide6.QtCore import QByteArray, QRectF
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QSizePolicy
 
 
 class DragonForgeQueueTable(QTableWidget):
@@ -173,6 +174,80 @@ def set_queue_bar_completed(pbar: QProgressBar | None, completed: bool):
         pbar.setProperty("completed", done)
         pbar.style().unpolish(pbar)
         pbar.style().polish(pbar)
+
+
+def set_queue_row_status_widget(
+    table: QTableWidget,
+    row: int,
+    status_text: str,
+    kind: str,
+    tooltip: str = "",
+    filepath: str = "",
+    download_dir: str = "",
+    on_open_file=None,
+) -> QWidget | None:
+    """
+    Renderiza la columna 'Estado / Acción' (col 4) con un único badge limpio y sin texto
+    superpuesto del QTableWidgetItem subyacente (incluso cuando la fila está seleccionada).
+    """
+    if table is None or row < 0 or row >= table.rowCount():
+        return None
+
+    old_widget = table.cellWidget(row, 4)
+    if old_widget is not None:
+        table.removeCellWidget(row, 4)
+        old_widget.deleteLater()
+
+    # Texto visible vacío en el QTableWidgetItem para evitar que Qt pinte un segundo texto detrás del badge
+    item = QTableWidgetItem("")
+    item.setData(Qt.UserRole, str(status_text or ""))
+    item.setData(Qt.UserRole + 1, str(kind or "queued"))
+    if tooltip:
+        item.setToolTip(tooltip)
+    table.setItem(row, 4, item)
+
+    holder = QWidget()
+    holder.setAutoFillBackground(False)
+    holder.setStyleSheet("background: transparent; border: none;")
+    h_lay = QHBoxLayout(holder)
+    h_lay.setContentsMargins(6, 4, 6, 4)
+    h_lay.setSpacing(6)
+    h_lay.setAlignment(Qt.AlignCenter)
+
+    badge = QLabel(str(status_text or ""))
+    badge.setObjectName("StatusBadge")
+    badge.setProperty("statusKind", str(kind or "queued"))
+    badge.setAlignment(Qt.AlignCenter)
+    badge.setFixedHeight(24)
+    badge.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+    if tooltip:
+        badge.setToolTip(tooltip)
+    badge.style().unpolish(badge)
+    badge.style().polish(badge)
+    h_lay.addWidget(badge)
+
+    if kind == "completed":
+        btn_open_item = QPushButton(tr("queue.btn_open_item_folder"))
+        btn_open_item.setObjectName("CompactActionBtn")
+        btn_open_item.setCursor(Qt.PointingHandCursor)
+        btn_open_item.setFixedHeight(26)
+        btn_open_item.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        btn_open_item.setToolTip(tr("queue.btn_open_item_folder_tip"))
+        target_fp = filepath
+        target_dir = download_dir
+        if callable(on_open_file):
+            btn_open_item.clicked.connect(lambda _c=False, fp=target_fp: on_open_file(fp))
+        else:
+            btn_open_item.clicked.connect(
+                lambda _c=False, fp=target_fp, dd=target_dir: SecurityGuard.reveal_in_explorer(fp, dd)
+            )
+        h_lay.addWidget(btn_open_item)
+
+    table.setCellWidget(row, 4, holder)
+    needed_w = max(255, holder.sizeHint().width() + 20)
+    if table.columnWidth(4) < needed_w:
+        table.setColumnWidth(4, needed_w)
+    return holder
 
 
 class DragonForgeFrame(SurfaceCard):

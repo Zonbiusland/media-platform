@@ -1,17 +1,17 @@
-# Media Platform — Studio Master v1.3.0 (Dragon Forge)
+# Media Platform — Studio Master v1.3.1 (Dragon Forge)
 
-[![Version: v1.3.0](https://img.shields.io/badge/Version-v1.3.0-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
+[![Version: v1.3.1](https://img.shields.io/badge/Version-v1.3.1-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-red.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![PySide6](https://img.shields.io/badge/UI-PySide6%20(LGPLv3)-green.svg)](https://wiki.qt.io/Qt_for_Python)
 
-> **[English](#english-documentation-v130)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v130)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
+> **[English](#english-documentation-v131)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v131)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
 
 ---
 
-## English Documentation (v1.3.0)
+## English Documentation (v1.3.1)
 
-**Media Platform v1.3.0 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, resilient batch downloading, and lossless post-processing.
+**Media Platform v1.3.1 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, resilient batch downloading, and lossless post-processing.
 
 ### 1. Key Features
 
@@ -25,7 +25,7 @@
 * **Batch `.txt` Import, Resilient Queue & Persistent Recovery (`portable_data/queue.json`):**
   * **Import list (.txt)** button available both in the top capture bar and in the Transfer Queue, running off the UI thread (`BatchImportWorker`).
   * Reads UTF-8 (`errors="replace"`), strips BOM/whitespace, ignores blank lines and `#` comments, deduplicates preserving original order, and validates every URL through `SecurityGuard` anti-SSRF filtering.
-  * Enqueues each link independently with batch ordering (`01 - %(title).80s...` with `windowsfilenames=True`). If any item fails (DRM, unsupported URL, local block, network error), it marks that row with its specific diagnostic and continues automatically with the next queued item without blocking popups.
+  * Enqueues each link independently, displaying batch progress in the queue UI (`[02/09]`) while keeping clean output filenames on disk (`windowsfilenames=True`, no numeric prefix). If any item fails (DRM, unsupported URL, local block, network error), it marks that row with its specific diagnostic and continues automatically with the next queued item without blocking popups.
   * Atomically persists pending items in `portable_data/queue.json` and restores them cleanly on app restart.
 * **Resilient Fragmented Downloads & Windows Path Safety:**
   * Built-in resilience for long YouTube VODs and livestreams: `skip_unavailable_fragments=True`, `retries=15`, `fragment_retries=15`, `file_access_retries=5`, and automatic `concurrent_fragment_downloads=1` when using YouTube cookies to prevent mid-stream `403` / fragment failures.
@@ -94,7 +94,7 @@ media-platform/
 ├── descargador_definitivo.pyw               # Entry point & SSL/PATH/plugin bootstrap
 ├── locales/                                 # External JSON catalogs (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py                          # Package exports & version (1.3.0)
+│   ├── __init__.py                          # Package exports & version (1.3.1)
 │   ├── core.py                              # Settings, build_ydl_opts, batch parser, queue store, SecurityGuard, SQLite, FFmpeg
 │   ├── workers.py                           # Async QThread workers (yt-dlp, BatchImportWorker, SmartSponsor, FFmpeg)
 │   ├── themes.py                            # Dragon Forge / ergonomic QSS & asset loader
@@ -124,9 +124,9 @@ media-platform/
 
 ---
 
-## Documentación en Español (v1.3.0)
+## Documentación en Español (v1.3.1)
 
-**Media Platform v1.3.0 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube, descarga por lotes resiliente y posprocesado sin pérdida.
+**Media Platform v1.3.1 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube, descarga por lotes resiliente y posprocesado sin pérdida.
 
 ### 1. Características principales
 
@@ -140,7 +140,7 @@ media-platform/
 * **Importación por lotes `.txt`, cola resiliente y persistencia (`portable_data/queue.json`):**
   * Botón **Importar lista (.txt)** disponible tanto en la barra superior de captura como en la **Cola de Transferencias**, ejecutado en segundo plano (`BatchImportWorker`) sin bloquear la UI.
   * Lee UTF-8 (`errors="replace"`), limpia BOM/espacios, ignora líneas vacías y comentarios `#`, elimina duplicados conservando el orden original y valida cada URL mediante `SecurityGuard` (anti-SSRF).
-  * Encola cada enlace de forma independiente con numeración de lote (`01 - %(title).80s...` y `windowsfilenames=True`). Si un ítem falla (DRM, URL no soportada, bloqueo local o error de red), marca su diagnóstico específico en la fila/log y continúa automáticamente con el resto de la cola sin diálogos bloqueantes.
+  * Encola cada enlace de forma independiente mostrando el progreso del lote en la cola (`[02/09]`), manteniendo nombres de archivo limpios en disco sin prefijos numéricos (`windowsfilenames=True`). Si un ítem falla (DRM, URL no soportada, bloqueo local o error de red), marca su diagnóstico específico en la fila/log y continúa automáticamente con el resto de la cola sin diálogos bloqueantes.
   * Guarda atómicamente los ítems pendientes en `portable_data/queue.json` para restaurarlos si se cierra la aplicación.
 * **Resiliencia en directos/VODs largos y nombres seguros en Windows:**
   * Opciones de resiliencia integradas: `skip_unavailable_fragments=True`, `retries=15`, `fragment_retries=15`, `file_access_retries=5` y limitación automática a `concurrent_fragment_downloads=1` cuando se usan cookies de YouTube para evitar bloqueos `403` o caídas a mitad de descarga.
@@ -209,7 +209,7 @@ media-platform/
 ├── descargador_definitivo.pyw               # Punto de entrada y arranque SSL/PATH/plugins
 ├── locales/                                 # Catálogos JSON externos (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py                          # Exportación del paquete y versión (1.3.0)
+│   ├── __init__.py                          # Exportación del paquete y versión (1.3.1)
 │   ├── core.py                              # Ajustes, build_ydl_opts, parser lotes, queue.json, SecurityGuard, SQLite, FFmpeg
 │   ├── workers.py                           # Hilos QThread (yt-dlp, BatchImportWorker, SmartSponsor, FFmpeg)
 │   ├── themes.py                            # Temas Dragon Forge / ergonómicos y carga de activos

@@ -7,8 +7,8 @@ import time
 
 import pytest
 import yt_dlp
-from PySide6.QtCore import QEventLoop, QThread, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtCore import QEventLoop, Qt, QThread, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMessageBox
 
 import mpp.core as core_mod
 import mpp.ui as ui_mod
@@ -90,17 +90,20 @@ class TestBatchTxtParser:
 
     def test_batch_naming_template_and_windowsfilenames(self):
         tpl = format_batch_naming_template("%(title).120B.%(ext)s", batch_index=1, batch_pad=2)
-        assert tpl.startswith("01 - ")
+        assert not tpl.startswith("01 - ")
+        assert tpl == "%(title).120B.%(ext)s"
 
         tpl_100 = format_batch_naming_template("%(title).80s.%(ext)s", batch_index=7, batch_pad=3)
-        assert tpl_100.startswith("007 - ")
+        assert not tpl_100.startswith("007 - ")
+        assert tpl_100 == "%(title).80s.%(ext)s"
 
         opts = build_ydl_opts(
             {"naming_template": "%(title).80s [%(id)s].%(ext)s", "batch_index": 2, "batch_pad": 2},
             url="https://www.youtube.com/watch?v=abc12345678",
         )
         assert opts["windowsfilenames"] is True
-        assert opts["outtmpl"]["default"].startswith("02 - ")
+        assert not opts["outtmpl"]["default"].startswith("02 - ")
+        assert opts["outtmpl"]["default"] == "%(title).80s [%(id)s].%(ext)s"
 
         with yt_dlp.YoutubeDL(opts) as ydl:
             fname = ydl.prepare_filename({
@@ -108,9 +111,11 @@ class TestBatchTxtParser:
                 "title": "Episodio 2: Título con: caracteres prohibidos?",
                 "ext": "mp4",
             })
-        assert os.path.basename(fname).startswith("02 - ")
-        assert ":" not in os.path.basename(fname)
-        assert "?" not in os.path.basename(fname)
+        base = os.path.basename(fname)
+        assert not base.startswith("02 - ")
+        assert base.startswith("Episodio 2")
+        assert ":" not in base
+        assert "?" not in base
 
 
 class TestBatchImportWorkerAndPersistence:
@@ -298,7 +303,7 @@ class TestMainWindowBatchWorkflow:
             u2: (False, "ERROR: Unsupported URL: https://93.184.216.34/unsupported_page", {}),
             u3: (True, "Completado", {
                 "title": "Video Final Exitoso",
-                "filepath": str(tmp_path / "03 - Video Final Exitoso.mp4"),
+                "filepath": str(tmp_path / "Video Final Exitoso.mp4"),
                 "resolution": "1080p",
                 "sha256": "abc",
                 "filesize_mb": 12.5,
@@ -332,17 +337,39 @@ class TestMainWindowBatchWorkflow:
             assert by_url[u1]["state"] == "error"
             assert "DRM" in by_url[u1]["diagnostic"]["cause"]
             assert by_url[u1]["batch_index"] == 1
+            assert by_url[u1]["batch_total"] == 3
 
             assert by_url[u2]["state"] == "error"
             assert "no soportada" in by_url[u2]["diagnostic"]["cause"].lower()
             assert by_url[u2]["batch_index"] == 2
+            assert by_url[u2]["batch_total"] == 3
 
             assert by_url[u3]["state"] == "completed"
             assert by_url[u3]["batch_index"] == 3
+            assert by_url[u3]["batch_total"] == 3
 
-            # El título completado conserva la numeración de lote
-            row3 = next(r for r in range(win.table_queue.rowCount()) if win.table_queue.item(r, 0).text().startswith("03 - "))
-            assert "Video Final Exitoso" in win.table_queue.item(row3, 0).text()
+            # La cola conserva el progreso de lote [03/03] en la UI (sin prefijar el archivo en disco)
+            row3 = next(r for r in range(win.table_queue.rowCount()) if win.table_queue.item(r, 0).text().startswith("[03/03] "))
+            assert win.table_queue.item(row3, 0).text() == "[03/03] Video Final Exitoso"
+            assert win.table_queue.item(row3, 3).text() == "SHA-256 OK"
+
+            # Verificar que la columna "Estado / Acción" no solapa texto del QTableWidgetItem detrás del badge
+            status_item = win.table_queue.item(row3, 4)
+            assert status_item is not None
+            assert status_item.text() == ""
+            assert status_item.data(Qt.UserRole + 1) == "completed"
+
+            status_cell_widget = win.table_queue.cellWidget(row3, 4)
+            assert status_cell_widget is not None
+            badges = [lbl for lbl in status_cell_widget.findChildren(QLabel) if lbl.objectName() == "StatusBadge"]
+            assert len(badges) == 1
+            assert badges[0].property("statusKind") == "completed"
+            assert badges[0].text() in ("Completado", "Completed")
+
+            # La selección de filas en QTableWidget no debe usar el rojo acento (#C82333)
+            win.table_queue.selectRow(row3)
+            qss_txt = win.styleSheet()
+            assert "selection-background-color: #C82333;" not in qss_txt.split("/* ── Tablas (Cola y Videoteca) ── */")[1].split("/* ── Consolas")[0]
 
             # El log registra el intento SSRF bloqueado y los diagnósticos de error
             log_text = win.txt_download_log.toPlainText()
