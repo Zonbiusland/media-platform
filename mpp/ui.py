@@ -156,7 +156,7 @@ class SelectionDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    APP_VERSION = "1.2.2"
+    APP_VERSION = "1.3.0"
 
     PAGE_META_KEYS = [
         ("capture", "nav.capture", "nav.capture_desc"),
@@ -168,7 +168,7 @@ class MainWindow(QMainWindow):
         ("theme", "nav.theme", "nav.theme_desc"),
     ]
 
-    def __init__(self, check_updates_on_start: bool = True):
+    def __init__(self, check_updates_on_start: bool = True, restore_queue_on_start: bool = True):
         super().__init__()
         self.settings = SettingsManager()
         self.settings_mgr = self.settings
@@ -191,6 +191,7 @@ class MainWindow(QMainWindow):
 
         self.media_core = MediaCore()
         self.db = DatabaseManager()
+        self.queue_store = QueuePersistenceManager()
         self.workers = {}
         self.task_info = {}
         self.download_dir = self.settings.data["download_dir"]
@@ -209,6 +210,8 @@ class MainWindow(QMainWindow):
         self.retranslate_ui()
         self.refresh_library()
         self.refresh_diagnostics()
+        if restore_queue_on_start:
+            self._restore_pending_queue()
 
         self.clip_timer = QTimer(self)
         self.clip_timer.timeout.connect(self._check_clipboard)
@@ -258,13 +261,22 @@ class MainWindow(QMainWindow):
         self.showNormal()
         self.activateWindow()
 
+    @staticmethod
+    def _is_qthread_running(worker) -> bool:
+        if worker is None:
+            return False
+        try:
+            return bool(worker.isRunning())
+        except RuntimeError:
+            return False
+
     def _has_active_tasks(self) -> bool:
         """Comprueba si hay descargas, conversiones FFmpeg o subprocesos hijos activos."""
-        if any(w and w.isRunning() for w in self.workers.values()):
+        if any(self._is_qthread_running(w) for w in self.workers.values()):
             return True
-        for attr in ("ffmpeg_worker", "update_worker", "rollback_worker", "trans_worker"):
+        for attr in ("ffmpeg_worker", "update_worker", "rollback_worker", "trans_worker", "batch_import_worker"):
             w_aux = getattr(self, attr, None)
-            if w_aux and w_aux.isRunning():
+            if self._is_qthread_running(w_aux):
                 return True
         if ProcessAndThreadRegistry.active_subprocesses():
             return True
@@ -272,11 +284,20 @@ class MainWindow(QMainWindow):
 
     def _stop_all_workers_safely(self):
         """Cancela ordenadamente todos los QThreads activos, mata subprocesos hijos FFmpeg y espera su cierre."""
-        aux_list = [
-            getattr(self, attr, None)
-            for attr in ("ffmpeg_worker", "analyzer", "sniffer", "trans_worker", "probe_worker", "update_worker", "rollback_worker", "ver_check_worker")
-        ]
-        all_threads = list(self.workers.values()) + [w for w in aux_list if w is not None]
+        aux_list = []
+        for attr in (
+            "ffmpeg_worker", "analyzer", "sniffer", "trans_worker",
+            "probe_worker", "update_worker", "rollback_worker",
+            "ver_check_worker", "batch_import_worker",
+        ):
+            w_aux = getattr(self, attr, None)
+            if w_aux is not None:
+                try:
+                    _ = w_aux.isRunning()
+                    aux_list.append(w_aux)
+                except RuntimeError:
+                    setattr(self, attr, None)
+        all_threads = list(self.workers.values()) + aux_list
         ProcessAndThreadRegistry.shutdown_all(extra_threads=all_threads, wait_ms=1200)
         for w in list(self.workers.values()):
             if w is not None:
@@ -291,6 +312,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent):
         self.save_current_settings()
+        self._persist_pending_queue()
         has_active = self._has_active_tasks()
 
         if not self._force_quit and self.chk_tray.isChecked() and not has_active:
@@ -316,6 +338,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
 
+        self._persist_pending_queue()
         self._stop_all_workers_safely()
         self.tray.hide()
         event.accept()
@@ -418,6 +441,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "btn_transcript") and self.btn_transcript.isEnabled():
             self.btn_transcript.setText(tr("omnibar.transcript"))
             self.btn_transcript.setToolTip(tr("omnibar.transcript_tip"))
+        if hasattr(self, "btn_import_txt_omni") and self.btn_import_txt_omni.isEnabled():
+            self.btn_import_txt_omni.setText(tr("omnibar.import_txt"))
+            self.btn_import_txt_omni.setToolTip(tr("omnibar.import_txt_tip"))
         if hasattr(self, "btn_add_queue"):
             self.btn_add_queue.setText(tr("omnibar.download"))
             self.btn_add_queue.setToolTip(tr("omnibar.download_tip"))
@@ -476,7 +502,9 @@ class MainWindow(QMainWindow):
         # Vista Cola
         if hasattr(self, "queue_card"):
             self.queue_card.set_texts(tr("queue.card_title"), tr("queue.card_sub"))
-            self.btn_import_txt.setText(tr("queue.btn_import_txt"))
+            if self.btn_import_txt.isEnabled():
+                self.btn_import_txt.setText(tr("queue.btn_import_txt"))
+            self.btn_import_txt.setToolTip(tr("queue.btn_import_txt_tip"))
             self.btn_import_clip.setText(tr("queue.btn_paste_batch"))
             self.btn_pause_q.setText(tr("queue.btn_pause"))
             self.btn_resume_q.setText(tr("queue.btn_resume"))
@@ -892,6 +920,14 @@ class MainWindow(QMainWindow):
         self.btn_transcript.setToolTip(tr("omnibar.transcript_tip"))
         self.btn_transcript.clicked.connect(self.extract_clean_transcript)
         omni_layout.addWidget(self.btn_transcript)
+
+        self.btn_import_txt_omni = QPushButton(tr("omnibar.import_txt"))
+        self.btn_import_txt_omni.setObjectName("OmniActionBtn")
+        self.btn_import_txt_omni.setMinimumHeight(36)
+        self.btn_import_txt_omni.setCursor(Qt.PointingHandCursor)
+        self.btn_import_txt_omni.setToolTip(tr("omnibar.import_txt_tip"))
+        self.btn_import_txt_omni.clicked.connect(self.import_batch_file)
+        omni_layout.addWidget(self.btn_import_txt_omni)
 
         self.btn_add_queue = QPushButton(tr("omnibar.download"))
         self.btn_add_queue.setMinimumHeight(36)
@@ -1406,7 +1442,106 @@ class MainWindow(QMainWindow):
             return q_label if is_audio else f"{actual_res} [{container}]"
         return q_label if is_audio else f"{q_label} [{container}]"
 
-    def add_download_task(self, url, custom_cfg=None, notify_duplicate: bool = True) -> bool:
+    @staticmethod
+    def _format_batch_prefix(batch_index: int | None, batch_total: int | None = None, batch_pad: int = 2) -> str:
+        if not batch_index:
+            return ""
+        try:
+            idx = int(batch_index)
+            pad = max(2, min(6, int(batch_pad or 2)))
+        except (TypeError, ValueError):
+            return ""
+        if idx < 1:
+            return ""
+        if batch_total:
+            try:
+                tot = int(batch_total)
+                if tot >= 1:
+                    return f"[{idx:0{pad}d}/{tot:0{pad}d}] "
+            except (TypeError, ValueError):
+                pass
+        return f"[{idx:0{pad}d}] "
+
+    def _persist_pending_queue(self):
+        """Persiste en portable_data/queue.json todos los ítems pendientes ('queued'/'running') en orden."""
+        if not hasattr(self, "queue_store") or self.queue_store is None:
+            return
+        if not hasattr(self, "table_queue") or self.table_queue is None:
+            return
+        pending = []
+        seen_tids = set()
+        for row in range(self.table_queue.rowCount()):
+            item = self.table_queue.item(row, 0)
+            if not item:
+                continue
+            tid = item.data(Qt.UserRole)
+            if not tid or tid in seen_tids:
+                continue
+            info = self.task_info.get(tid)
+            if not info or info.get("state") not in ("queued", "running"):
+                continue
+            seen_tids.add(tid)
+            entry = {
+                "url": info.get("url", ""),
+                "state": info.get("state", "queued"),
+                "config": dict(info.get("config") or {}),
+            }
+            for opt_k in ("batch_id", "batch_index", "batch_total", "batch_pad"):
+                if info.get(opt_k) is not None:
+                    entry[opt_k] = info[opt_k]
+            pending.append(entry)
+        self.queue_store.save_pending(pending)
+
+    def _restore_pending_queue(self) -> int:
+        """Restaura ítems pendientes guardados en portable_data/queue.json al iniciar sin lanzar red automáticamente."""
+        if not hasattr(self, "queue_store") or self.queue_store is None:
+            return 0
+        pending = self.queue_store.load_pending()
+        if not pending:
+            return 0
+        base_live_cfg = self._current_config()
+        restored = 0
+        for entry in pending:
+            cfg = dict(base_live_cfg)
+            saved_cfg = entry.get("config")
+            if isinstance(saved_cfg, dict):
+                cfg.update(saved_cfg)
+            if not cfg.get("base_dir"):
+                cfg["base_dir"] = base_live_cfg.get("base_dir", self.download_dir)
+            batch_meta = None
+            if entry.get("batch_index") is not None:
+                batch_meta = {
+                    "batch_id": entry.get("batch_id"),
+                    "batch_index": entry.get("batch_index"),
+                    "batch_total": entry.get("batch_total"),
+                    "batch_pad": entry.get("batch_pad", 2),
+                }
+            if self.add_download_task(
+                entry["url"],
+                custom_cfg=cfg,
+                notify_duplicate=False,
+                batch_meta=batch_meta,
+                auto_process=False,
+                persist=False,
+            ):
+                restored += 1
+        if restored > 0:
+            self._update_queue_nav_title()
+            self.append_download_log(
+                f"[Cola] Restaurados {restored} ítem(s) pendiente(s) desde portable_data/queue.json. "
+                "Pulsa 'Reanudar' para continuar las transferencias."
+            )
+        return restored
+
+    def add_download_task(
+        self,
+        url,
+        custom_cfg=None,
+        notify_duplicate: bool = True,
+        batch_meta: dict | None = None,
+        auto_process: bool = True,
+        persist: bool = True,
+    ) -> bool:
         clean_u = str(url or "").strip()
         if self.is_url_in_active_queue(clean_u):
             if notify_duplicate:
@@ -1414,12 +1549,23 @@ class MainWindow(QMainWindow):
             return False
 
         task_id = uuid.uuid4().hex
-        cfg = custom_cfg or self._current_config()
+        cfg = dict(custom_cfg) if isinstance(custom_cfg, dict) else self._current_config()
+
+        b_meta = dict(batch_meta) if isinstance(batch_meta, dict) else {}
+        batch_id = b_meta.get("batch_id")
+        batch_index = b_meta.get("batch_index", cfg.get("batch_index"))
+        batch_total = b_meta.get("batch_total")
+        batch_pad = b_meta.get("batch_pad", cfg.get("batch_pad", 2))
+        if batch_index is not None:
+            cfg["batch_index"] = int(batch_index)
+            cfg["batch_pad"] = max(2, int(batch_pad or 2))
 
         row = self.table_queue.rowCount()
         self.table_queue.insertRow(row)
 
-        title_item = QTableWidgetItem(clean_u)
+        prefix = self._format_batch_prefix(batch_index, batch_total, batch_pad)
+        display_text = f"{prefix}{clean_u}"
+        title_item = QTableWidgetItem(display_text)
         title_item.setData(Qt.UserRole, task_id)
         title_item.setToolTip(clean_u)
         self.table_queue.setItem(row, 0, title_item)
@@ -1431,8 +1577,22 @@ class MainWindow(QMainWindow):
         self.table_queue.setItem(row, 3, QTableWidgetItem(tr("status.waiting")))
         self._set_queue_status(row, tr("status.queued"))
 
-        self.task_info[task_id] = {"url": clean_u, "config": cfg, "state": "queued"}
-        self._process_queue_pool()
+        task_record = {"url": clean_u, "config": cfg, "state": "queued"}
+        if batch_id is not None:
+            task_record["batch_id"] = batch_id
+        if batch_index is not None:
+            task_record["batch_index"] = int(batch_index)
+            task_record["batch_pad"] = max(2, int(batch_pad or 2))
+        if batch_total is not None:
+            task_record["batch_total"] = int(batch_total)
+        self.task_info[task_id] = task_record
+
+        if persist:
+            self._persist_pending_queue()
+        if auto_process:
+            self._process_queue_pool()
+        else:
+            self._update_queue_nav_title()
         return True
 
     def _get_row_progress_bar(self, row: int) -> QProgressBar | None:
@@ -1514,7 +1674,8 @@ class MainWindow(QMainWindow):
         row = self._find_row_by_task_id(task_id)
         msg_low = str(msg or "").lower()
         is_cancelled_msg = ("cancelado" in msg_low or "cancelled" in msg_low)
-        task_cfg = (self.task_info.get(task_id) or {}).get("config") or {}
+        task_record = self.task_info.get(task_id) or {}
+        task_cfg = task_record.get("config") or {}
         if task_id in self.task_info:
             self.task_info[task_id]["state"] = "completed" if ok else ("cancelled" if is_cancelled_msg else "error")
 
@@ -1524,6 +1685,8 @@ class MainWindow(QMainWindow):
                 worker.cleanup_partials()
             worker.deleteLater()
 
+        diag_causa = ""
+        diag_sol = ""
         if row >= 0:
             pbar = self._get_row_progress_bar(row)
             if ok:
@@ -1549,24 +1712,54 @@ class MainWindow(QMainWindow):
                 if meta.get("title"):
                     item = self.table_queue.item(row, 0)
                     if item:
-                        item.setText(meta["title"])
-                        item.setToolTip(meta["title"])
+                        b_idx = task_record.get("batch_index")
+                        b_pad = max(2, int(task_record.get("batch_pad") or 2))
+                        title_shown = f"{int(b_idx):0{b_pad}d} - {meta['title']}" if b_idx else meta["title"]
+                        item.setText(title_shown)
+                        item.setToolTip(title_shown)
                 self.db.add_record(meta)
                 self.refresh_library()
                 self.update_disk_space()
             else:
-                estado_txt = tr("status.cancelled") if is_cancelled_msg else tr("status.error")
-                self.table_queue.setItem(row, 3, QTableWidgetItem("—"))
-                self._set_queue_status(row, estado_txt, tooltip=str(msg))
-                if not is_cancelled_msg:
-                    causa, sol = DiagnosticEngine.analyze_error(msg)
-                    QMessageBox.critical(
-                        self, tr("dialog.dl_err_title"),
-                        tr("dialog.dl_err_msg", causa=causa, sol=sol)
-                    )
+                if is_cancelled_msg:
+                    self.table_queue.setItem(row, 3, QTableWidgetItem("—"))
+                    self._set_queue_status(row, tr("status.cancelled"), tooltip=str(msg))
+                else:
+                    diag_causa, diag_sol = DiagnosticEngine.analyze_error(msg)
+                    if task_id in self.task_info:
+                        self.task_info[task_id]["diagnostic"] = {
+                            "cause": diag_causa,
+                            "solution": diag_sol,
+                            "raw": str(msg or ""),
+                        }
+                    short_cause = diag_causa if len(diag_causa) <= 52 else (diag_causa[:49] + "...")
+                    diag_tooltip = f"{diag_causa}\n{diag_sol}"
+                    if str(msg or "").strip():
+                        diag_tooltip += f"\n\nDetalle: {str(msg).strip()[:400]}"
+                    cause_cell = QTableWidgetItem(short_cause)
+                    cause_cell.setToolTip(diag_tooltip)
+                    self.table_queue.setItem(row, 3, cause_cell)
+                    self._set_queue_status(row, tr("status.error"), tooltip=diag_tooltip)
+                    item_lbl = self.table_queue.item(row, 0).text() if self.table_queue.item(row, 0) else task_record.get("url", task_id)
+                    self.append_download_log(f"[Error] {item_lbl} -> {diag_causa} | {diag_sol}")
 
+        self._persist_pending_queue()
+        has_more_pending = any(
+            tid != task_id and info.get("state") in ("queued", "running")
+            for tid, info in self.task_info.items()
+        )
+        is_batch_item = bool(task_record.get("batch_id"))
+
+        # Arrancar el siguiente elemento de la cola de inmediato sin bloquear el lote
         self._process_queue_pool()
         self._check_post_queue_action()
+
+        if (not ok) and (not is_cancelled_msg) and diag_causa and (not is_batch_item) and (not has_more_pending):
+            QMessageBox.critical(
+                self,
+                tr("dialog.dl_err_title"),
+                tr("dialog.dl_err_msg", causa=diag_causa, sol=diag_sol),
+            )
 
     def _check_post_queue_action(self):
         active = sum(1 for w in self.workers.values() if w.isRunning())
@@ -1637,13 +1830,19 @@ class MainWindow(QMainWindow):
                     self._set_queue_status(row, tr("status.paused"))
 
     def resume_selected(self):
-        for tid in self._selected_task_ids():
+        selected_ids = self._selected_task_ids()
+        has_queued = False
+        for tid in selected_ids:
             w = self.workers.get(tid)
             if w and w.isRunning():
                 w.is_paused = False
                 row = self._find_row_by_task_id(tid)
                 if row >= 0:
                     self._set_queue_status(row, tr("status.downloading"))
+            elif (self.task_info.get(tid) or {}).get("state") == "queued":
+                has_queued = True
+        if has_queued or not selected_ids:
+            self._process_queue_pool()
 
     def pause_all_tasks(self):
         for tid, w in self.workers.items():
@@ -1660,6 +1859,7 @@ class MainWindow(QMainWindow):
                 row = self._find_row_by_task_id(tid)
                 if row >= 0:
                     self._set_queue_status(row, tr("status.downloading"))
+        self._process_queue_pool()
 
     def cancel_selected(self):
         for tid in self._selected_task_ids():
@@ -1675,6 +1875,7 @@ class MainWindow(QMainWindow):
             if w and w.isRunning():
                 w.is_cancelled = True
                 w.is_paused = False
+        self._persist_pending_queue()
         self._process_queue_pool()
 
     def _requeue_selected_tasks(self, force_overwrite: bool = False):
@@ -1710,6 +1911,7 @@ class MainWindow(QMainWindow):
                     self._set_pbar_value(pbar, 0)
                     self.table_queue.setItem(row, 3, QTableWidgetItem(tr("status.waiting")))
                     self._set_queue_status(row, tr("status.queued"))
+        self._persist_pending_queue()
         self._process_queue_pool()
 
     def retry_selected(self):
@@ -1738,6 +1940,7 @@ class MainWindow(QMainWindow):
             if row >= 0:
                 self.table_queue.removeRow(row)
 
+        self._persist_pending_queue()
         self._process_queue_pool()
 
     def clear_inactive_queue(self):
@@ -1756,6 +1959,7 @@ class MainWindow(QMainWindow):
             if row >= 0:
                 self.table_queue.removeRow(row)
 
+        self._persist_pending_queue()
         self._update_queue_nav_title()
 
     def show_queue_context_menu(self, pos):
@@ -1785,47 +1989,124 @@ class MainWindow(QMainWindow):
         menu.addAction(act_remove)
         menu.exec(self.table_queue.viewport().mapToGlobal(pos))
 
+    def _set_batch_import_busy(self, busy: bool):
+        is_busy = bool(busy)
+        if hasattr(self, "btn_import_txt") and self.btn_import_txt is not None:
+            self.btn_import_txt.setEnabled(not is_busy)
+            self.btn_import_txt.setText(tr("omnibar.import_txt_busy") if is_busy else tr("queue.btn_import_txt"))
+        if hasattr(self, "btn_import_txt_omni") and self.btn_import_txt_omni is not None:
+            self.btn_import_txt_omni.setEnabled(not is_busy)
+            self.btn_import_txt_omni.setText(tr("omnibar.import_txt_busy") if is_busy else tr("omnibar.import_txt"))
+
     def import_batch_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, tr("dialog.import_batch_title"), "", "Listas (*.txt *.csv)")
+        if self._is_qthread_running(getattr(self, "batch_import_worker", None)):
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("dialog.import_batch_title"),
+            "",
+            tr("dialog.import_batch_filter"),
+        )
         if not path or not os.path.isfile(path):
             return
-        max_batch_urls = 1000
-        urls = []
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            if path.lower().endswith(".csv"):
-                for row in csv.reader(f):
-                    for cell in row:
-                        ok, clean = SecurityGuard.validate_url(cell)
-                        if ok:
-                            urls.append(clean)
-                            if len(urls) >= max_batch_urls:
-                                break
-                    if len(urls) >= max_batch_urls:
-                        break
-            else:
-                for line in f:
-                    ok, clean = SecurityGuard.validate_url(line)
-                    if ok:
-                        urls.append(clean)
-                        if len(urls) >= max_batch_urls:
-                            break
-        for u in urls[:max_batch_urls]:
-            self.add_download_task(u, notify_duplicate=False)
+        self._start_batch_import_path(path)
+
+    def _start_batch_import_path(self, path: str):
+        """Lanza BatchImportWorker en segundo plano para parsear y validar el archivo .txt sin bloquear la UI."""
+        self._set_batch_import_busy(True)
+        worker = BatchImportWorker(path, max_urls=1000)
+        self.batch_import_worker = worker
+        worker.finished_signal.connect(self._on_batch_import_done)
+        worker.error_signal.connect(self._on_batch_import_error)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_batch_import_done(self, result: dict):
+        self.batch_import_worker = None
+        self._set_batch_import_busy(False)
+        valid_urls = list(result.get("valid_urls") or [])
+        rejected = list(result.get("rejected_items") or [])
+        dup_count = int(result.get("duplicate_count") or 0)
+        src_name = os.path.basename(str(result.get("filepath") or "lista.txt"))
+
+        for rej in rejected[:30]:
+            self.append_download_log(
+                f"[Lote .txt] Línea {rej.get('line', '?')} omitida ({rej.get('raw', '')}): {rej.get('reason', '')}"
+            )
+        if len(rejected) > 30:
+            self.append_download_log(f"[Lote .txt] ... y {len(rejected) - 30} línea(s) adicional(es) omitida(s).")
+
+        if not valid_urls:
+            self.append_download_log(
+                f"[Lote .txt] '{src_name}' sin URLs válidas ({len(rejected)} rechazadas, {dup_count} duplicadas)."
+            )
+            QMessageBox.warning(self, tr("dialog.notice_title"), tr("dialog.import_batch_empty"))
+            return
+
+        batch_id = uuid.uuid4().hex
+        total = len(valid_urls)
+        pad = max(2, len(str(total)))
+        base_cfg = self._current_config()
+
+        added = 0
+        for idx, u in enumerate(valid_urls, start=1):
+            item_cfg = dict(base_cfg)
+            item_cfg["batch_index"] = idx
+            item_cfg["batch_pad"] = pad
+            batch_meta = {
+                "batch_id": batch_id,
+                "batch_index": idx,
+                "batch_total": total,
+                "batch_pad": pad,
+            }
+            if self.add_download_task(
+                u,
+                custom_cfg=item_cfg,
+                notify_duplicate=False,
+                batch_meta=batch_meta,
+                auto_process=False,
+                persist=False,
+            ):
+                added += 1
+
+        self.append_download_log(
+            f"[Lote .txt] '{src_name}': {added} enlace(s) encolado(s)"
+            + (f", {dup_count} duplicado(s) omitido(s)" if dup_count else "")
+            + (f", {len(rejected)} rechazado(s)" if rejected else "")
+            + (" (límite de 1000 alcanzado)" if result.get("truncated") else "")
+            + "."
+        )
+        self._persist_pending_queue()
         self.nav_list.setCurrentRow(1)
+        self._process_queue_pool()
+
+    def _on_batch_import_error(self, err: str):
+        self.batch_import_worker = None
+        self._set_batch_import_busy(False)
+        self.append_download_log(f"[Lote .txt] Error al leer archivo: {err}")
+        QMessageBox.warning(
+            self,
+            tr("dialog.import_batch_err_title"),
+            tr("dialog.import_batch_err_msg", err=err),
+        )
 
     def import_from_clipboard(self):
         raw = QApplication.clipboard().text()
         urls = []
+        seen = set()
         for token in raw.split():
             ok, clean = SecurityGuard.validate_url(token)
-            if ok:
+            if ok and clean not in seen:
+                seen.add(clean)
                 urls.append(clean)
         if not urls:
             QMessageBox.information(self, tr("dialog.clipboard_title"), tr("dialog.clipboard_empty"))
             return
         for u in urls:
-            self.add_download_task(u, notify_duplicate=False)
+            self.add_download_task(u, notify_duplicate=False, auto_process=False, persist=False)
+        self._persist_pending_queue()
         self.nav_list.setCurrentRow(1)
+        self._process_queue_pool()
 
     def refresh_library(self):
         query = self.input_lib_search.text().strip() if hasattr(self, "input_lib_search") else ""

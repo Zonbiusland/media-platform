@@ -1,0 +1,399 @@
+# -*- coding: utf-8 -*-
+"""Pruebas de importación de listas .txt por lotes, resiliencia de cola y persistencia queue.json."""
+import json
+import os
+import socket
+import time
+
+import pytest
+import yt_dlp
+from PySide6.QtCore import QEventLoop, QThread, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+import mpp.core as core_mod
+import mpp.ui as ui_mod
+import mpp.workers as workers_mod
+from mpp.core import (
+    DiagnosticEngine,
+    QueuePersistenceManager,
+    build_ydl_opts,
+    format_batch_naming_template,
+    parse_batch_txt_file,
+)
+from mpp.workers import BatchImportWorker
+
+
+def _mock_public_dns(host, port, *args, **kwargs):
+    """Simula resolución DNS pública en entornos sin red sin alterar el bloqueo real de IPs locales."""
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", int(port or 443)))]
+
+
+def _wait_for(condition_fn, timeout_ms: int = 3000):
+    app = QApplication.instance() or QApplication([])
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if condition_fn():
+            return True
+        time.sleep(0.02)
+    app.processEvents()
+    return bool(condition_fn())
+
+
+class TestBatchTxtParser:
+    def test_parses_utf8_replace_bom_comments_dedup_and_anti_ssrf(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(socket, "getaddrinfo", _mock_public_dns)
+
+        txt_file = tmp_path / "lote.txt"
+        raw_bytes = (
+            b"\xef\xbb\xbf"
+            b"# Comentario con byte inv\xfflido UTF-8\n"
+            b"   \n"
+            b"  https://www.youtube.com/watch?v=video_uno_01  \n"
+            b"\t# otro comentario\n"
+            b"http://127.0.0.1/interno.mp4\n"
+            b"http://[::1]:8000/loopback.m3u8\n"
+            b"http://localhost/local.mp4\n"
+            b"http://192.168.1.10/privado.mp4\n"
+            b"file:///etc/passwd\n"
+            b"ftp://example.com/archivo.mp4\n"
+            b"linea_no_es_url\n"
+            b"https://www.youtube.com/watch?v=video_dos_02\n"
+            b"https://www.youtube.com/watch?v=video_uno_01\n"
+            b"https://vimeo.com/123456789\n"
+        )
+        txt_file.write_bytes(raw_bytes)
+
+        parsed = parse_batch_txt_file(str(txt_file))
+        assert parsed["valid_urls"] == [
+            "https://www.youtube.com/watch?v=video_uno_01",
+            "https://www.youtube.com/watch?v=video_dos_02",
+            "https://vimeo.com/123456789",
+        ]
+        assert parsed["duplicate_count"] == 1
+        assert parsed["ignored_lines"] == 3
+        assert len(parsed["rejected_items"]) == 7
+
+        rejected_raws = [item["raw"] for item in parsed["rejected_items"]]
+        assert "http://127.0.0.1/interno.mp4" in rejected_raws
+        assert "http://[::1]:8000/loopback.m3u8" in rejected_raws
+        assert "http://localhost/local.mp4" in rejected_raws
+        assert "file:///etc/passwd" in rejected_raws
+
+    def test_empty_or_only_comments_returns_zero_valid_urls(self, tmp_path):
+        txt_file = tmp_path / "vacio.txt"
+        txt_file.write_text("# Solo comentarios\n\n   \n# Nada válido\nhttp://127.0.0.1/bloqueado\n", encoding="utf-8")
+
+        parsed = parse_batch_txt_file(str(txt_file))
+        assert parsed["valid_urls"] == []
+        assert len(parsed["rejected_items"]) == 1
+
+    def test_batch_naming_template_and_windowsfilenames(self):
+        tpl = format_batch_naming_template("%(title).120B.%(ext)s", batch_index=1, batch_pad=2)
+        assert tpl.startswith("01 - ")
+
+        tpl_100 = format_batch_naming_template("%(title).80s.%(ext)s", batch_index=7, batch_pad=3)
+        assert tpl_100.startswith("007 - ")
+
+        opts = build_ydl_opts(
+            {"naming_template": "%(title).80s [%(id)s].%(ext)s", "batch_index": 2, "batch_pad": 2},
+            url="https://www.youtube.com/watch?v=abc12345678",
+        )
+        assert opts["windowsfilenames"] is True
+        assert opts["outtmpl"]["default"].startswith("02 - ")
+
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            fname = ydl.prepare_filename({
+                "id": "abc12345678",
+                "title": "Episodio 2: Título con: caracteres prohibidos?",
+                "ext": "mp4",
+            })
+        assert os.path.basename(fname).startswith("02 - ")
+        assert ":" not in os.path.basename(fname)
+        assert "?" not in os.path.basename(fname)
+
+
+class TestBatchImportWorkerAndPersistence:
+    def test_batch_import_worker_runs_asynchronously(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(socket, "getaddrinfo", _mock_public_dns)
+        app = QApplication.instance() or QApplication([])
+
+        txt_file = tmp_path / "async_list.txt"
+        txt_file.write_text(
+            "# Lista de prueba\n"
+            "https://93.184.216.34/v1\n"
+            "https://93.184.216.34/v2\n"
+            "http://127.0.0.1/blocked\n",
+            encoding="utf-8",
+        )
+
+        received = {}
+        loop = QEventLoop()
+        worker = BatchImportWorker(str(txt_file))
+
+        def _on_done(res):
+            received["result"] = res
+            loop.quit()
+
+        worker.finished_signal.connect(_on_done)
+        QTimer.singleShot(3000, loop.quit)
+        worker.start()
+        loop.exec()
+        worker.wait(1000)
+
+        assert "result" in received
+        assert received["result"]["valid_urls"] == [
+            "https://93.184.216.34/v1",
+            "https://93.184.216.34/v2",
+        ]
+        assert len(received["result"]["rejected_items"]) == 1
+
+    def test_queue_persistence_roundtrip_and_ssrf_revalidation(self, tmp_path):
+        qfile = tmp_path / "portable_data" / "queue.json"
+        store = QueuePersistenceManager(str(qfile))
+
+        saved_ok = store.save_pending([
+            {
+                "url": "https://93.184.216.34/item1",
+                "state": "queued",
+                "batch_id": "b1",
+                "batch_index": 1,
+                "batch_total": 2,
+                "batch_pad": 2,
+                "config": {"quality": "1080p", "container": "MP4", "batch_index": 1, "batch_pad": 2},
+            },
+            {
+                "url": "https://93.184.216.34/item2",
+                "state": "running",
+                "batch_id": "b1",
+                "batch_index": 2,
+                "batch_total": 2,
+                "batch_pad": 2,
+                "config": {"quality": "1080p", "container": "MP4", "batch_index": 2, "batch_pad": 2},
+            },
+            {
+                "url": "https://93.184.216.34/already_done",
+                "state": "completed",
+                "config": {"quality": "1080p"},
+            },
+        ])
+        assert saved_ok is True
+        assert qfile.is_file()
+
+        # Inyectar una URL loopback manualmente en queue.json para verificar re-validación anti-SSRF
+        raw_payload = json.loads(qfile.read_text(encoding="utf-8"))
+        assert len(raw_payload["items"]) == 2
+        raw_payload["items"].append({"url": "http://127.0.0.1/injected", "state": "queued", "config": {}})
+        raw_payload["items"].append({"url": "http://[::1]/injected6", "state": "queued", "config": {}})
+        qfile.write_text(json.dumps(raw_payload), encoding="utf-8")
+
+        restored = store.load_pending()
+        assert [i["url"] for i in restored] == [
+            "https://93.184.216.34/item1",
+            "https://93.184.216.34/item2",
+        ]
+        assert restored[0]["batch_index"] == 1
+        assert restored[1]["batch_index"] == 2
+        assert restored[1]["state"] == "queued"
+
+    def test_diagnostic_engine_rules_for_drm_unsupported_ssrf_and_network(self):
+        c_drm, s_drm = DiagnosticEngine.analyze_error("ERROR: This video is DRM protected (Widevine)")
+        assert "DRM" in c_drm
+        assert s_drm
+
+        c_unsup, s_unsup = DiagnosticEngine.analyze_error("ERROR: Unsupported URL: https://example.com/page")
+        assert "no soportada" in c_unsup.lower()
+        assert s_unsup
+
+        c_ssrf, s_ssrf = DiagnosticEngine.analyze_error("Dirección IP privada, loopback o reservada bloqueada (127.0.0.1).")
+        assert "seguridad" in c_ssrf.lower() or "anti-ssrf" in c_ssrf.lower()
+        assert s_ssrf
+
+        c_net, s_net = DiagnosticEngine.analyze_error("urlopen error [Errno 110] Connection timed out")
+        assert "red" in c_net.lower() or "conexión" in c_net.lower()
+        assert s_net
+
+
+class _FakeBatchDownloadWorker(QThread):
+    progress_signal = Signal(str, float, str, str, str)
+    log_signal = Signal(str, str)
+    finished_signal = Signal(str, bool, str, dict)
+
+    outcomes_by_url = {}
+
+    def __init__(self, task_id, url, config, ffmpeg_path=""):
+        super().__init__()
+        self.task_id = task_id
+        self.url = url
+        self.config = dict(config or {})
+        self.ffmpeg_path = ffmpeg_path
+        self.is_cancelled = False
+        self.is_paused = False
+
+    def cleanup_partials(self):
+        pass
+
+    def run(self):
+        ok, msg, meta = self.outcomes_by_url.get(
+            self.url,
+            (True, "Completado", {"title": "Vídeo OK", "filepath": "", "resolution": "1080p", "sha256": "ok", "filesize_mb": 1.0, "platform": "Web", "url": self.url}),
+        )
+        self.finished_signal.emit(self.task_id, ok, msg, dict(meta))
+
+
+class TestMainWindowBatchWorkflow:
+    def _patch_portable(self, tmp_path, monkeypatch):
+        portable_dir = tmp_path / "portable_data"
+        portable_dir.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(core_mod, "get_portable_data_dir", lambda: str(portable_dir))
+        monkeypatch.setattr(ui_mod, "get_portable_data_dir", lambda: str(portable_dir))
+        monkeypatch.setattr(workers_mod, "get_portable_data_dir", lambda: str(portable_dir))
+        return portable_dir
+
+    def test_empty_txt_shows_warning_and_enqueues_nothing(self, tmp_path, monkeypatch):
+        self._patch_portable(tmp_path, monkeypatch)
+        txt_file = tmp_path / "empty.txt"
+        txt_file.write_text("# Solo comentario\n\nhttp://127.0.0.1/blocked\n", encoding="utf-8")
+
+        warnings = []
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(txt_file), "Listas (*.txt)"))
+        monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text, *a: warnings.append((title, text)))
+
+        app = QApplication.instance() or QApplication([])
+        win = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            assert hasattr(win, "btn_import_txt_omni")
+            assert hasattr(win, "btn_import_txt")
+
+            win.import_batch_file()
+            assert _wait_for(lambda: len(warnings) == 1, timeout_ms=3000)
+            assert win.table_queue.rowCount() == 0
+            assert len(win.task_info) == 0
+        finally:
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+
+    def test_batch_import_continues_after_drm_and_unsupported_errors_without_blocking(self, tmp_path, monkeypatch):
+        self._patch_portable(tmp_path, monkeypatch)
+        monkeypatch.setattr(socket, "getaddrinfo", _mock_public_dns)
+
+        u1 = "https://93.184.216.34/drm_video"
+        u2 = "https://93.184.216.34/unsupported_page"
+        u3 = "https://93.184.216.34/good_video"
+
+        txt_file = tmp_path / "lote_mixto.txt"
+        txt_file.write_text(
+            "# Lote de prueba\n"
+            f"{u1}\n"
+            "http://127.0.0.1/ssrf_attempt\n"
+            f"{u2}\n"
+            f"{u1}\n"
+            f"{u3}\n",
+            encoding="utf-8",
+        )
+
+        _FakeBatchDownloadWorker.outcomes_by_url = {
+            u1: (False, "ERROR: This video is DRM protected", {}),
+            u2: (False, "ERROR: Unsupported URL: https://93.184.216.34/unsupported_page", {}),
+            u3: (True, "Completado", {
+                "title": "Video Final Exitoso",
+                "filepath": str(tmp_path / "03 - Video Final Exitoso.mp4"),
+                "resolution": "1080p",
+                "sha256": "abc",
+                "filesize_mb": 12.5,
+                "platform": "Web",
+                "url": u3,
+            }),
+        }
+        monkeypatch.setattr(ui_mod, "DownloadWorker", _FakeBatchDownloadWorker)
+
+        critical_popups = []
+        monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: critical_popups.append(a))
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(txt_file), "Listas (*.txt)"))
+
+        app = QApplication.instance() or QApplication([])
+        win = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            win.spin_max_concurrent.setValue(1)
+            win.import_batch_file()
+
+            # Esperar a que las 3 tareas terminen (2 con error diagnosticado, 1 completada)
+            assert _wait_for(
+                lambda: len(win.task_info) == 3
+                and all(info["state"] in ("completed", "error") for info in win.task_info.values()),
+                timeout_ms=4000,
+            )
+
+            # Ningún diálogo modal bloqueante debió detener el lote
+            assert critical_popups == []
+
+            by_url = {info["url"]: info for info in win.task_info.values()}
+            assert by_url[u1]["state"] == "error"
+            assert "DRM" in by_url[u1]["diagnostic"]["cause"]
+            assert by_url[u1]["batch_index"] == 1
+
+            assert by_url[u2]["state"] == "error"
+            assert "no soportada" in by_url[u2]["diagnostic"]["cause"].lower()
+            assert by_url[u2]["batch_index"] == 2
+
+            assert by_url[u3]["state"] == "completed"
+            assert by_url[u3]["batch_index"] == 3
+
+            # El título completado conserva la numeración de lote
+            row3 = next(r for r in range(win.table_queue.rowCount()) if win.table_queue.item(r, 0).text().startswith("03 - "))
+            assert "Video Final Exitoso" in win.table_queue.item(row3, 0).text()
+
+            # El log registra el intento SSRF bloqueado y los diagnósticos de error
+            log_text = win.txt_download_log.toPlainText()
+            assert "127.0.0.1" in log_text
+            assert "DRM" in log_text
+        finally:
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+
+    def test_pending_queue_persists_to_queue_json_and_restores_on_restart(self, tmp_path, monkeypatch):
+        portable_dir = self._patch_portable(tmp_path, monkeypatch)
+        monkeypatch.setattr(socket, "getaddrinfo", _mock_public_dns)
+
+        u1 = "https://93.184.216.34/pending_1"
+        u2 = "https://93.184.216.34/pending_2"
+
+        app = QApplication.instance() or QApplication([])
+        win1 = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            win1.add_download_task(
+                u1,
+                batch_meta={"batch_id": "lot1", "batch_index": 1, "batch_total": 2, "batch_pad": 2},
+                auto_process=False,
+                persist=False,
+            )
+            win1.add_download_task(
+                u2,
+                batch_meta={"batch_id": "lot1", "batch_index": 2, "batch_total": 2, "batch_pad": 2},
+                auto_process=False,
+                persist=True,
+            )
+            qjson_path = portable_dir / "queue.json"
+            assert qjson_path.is_file()
+            saved = json.loads(qjson_path.read_text(encoding="utf-8"))
+            assert [it["url"] for it in saved["items"]] == [u1, u2]
+        finally:
+            win1._force_quit = True
+            win1.close()
+            app.processEvents()
+
+        # Al abrir una nueva instancia, debe restaurar los 2 ítems pendientes con su numeración de lote
+        win2 = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            assert win2.table_queue.rowCount() == 2
+            assert win2.table_queue.item(0, 0).text() == f"[01/02] {u1}"
+            assert win2.table_queue.item(1, 0).text() == f"[02/02] {u2}"
+            restored_urls = [info["url"] for info in win2.task_info.values()]
+            assert restored_urls == [u1, u2]
+            assert all(info["state"] == "queued" for info in win2.task_info.values())
+        finally:
+            win2._force_quit = True
+            win2.close()
+            app.processEvents()

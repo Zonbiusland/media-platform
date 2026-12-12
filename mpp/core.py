@@ -1486,6 +1486,33 @@ class DiagnosticEngine:
                 "El vídeo requiere iniciar sesión, es privado, tiene restricción de edad o fue bloqueado (HTTP 403).",
                 "Importa un archivo 'cookies.txt' válido y reciente en 'Ajustes y Red'."
             )
+        if any(k in err for k in ("drm", "widevine", "playready", "fairplay")):
+            return (
+                "El contenido está protegido con DRM y no puede descargarse.",
+                "Media Platform no elude sistemas de protección DRM; verifica si existe una fuente sin DRM."
+            )
+        if "unsupported url" in err:
+            return (
+                "URL no soportada por el motor de extracción actual.",
+                "Comprueba que el enlace sea correcto, actualiza yt-dlp en 'Sistema y Seguridad' o prueba el 'Cazador Web' para flujos .m3u8/.mpd."
+            )
+        if any(
+            k in err
+            for k in (
+                "dirección local o privada bloqueada",
+                "dirección ip privada",
+                "resuelve a ip interna",
+                "bloqueado por seguridad",
+                "bloqueado: intento de inyección",
+                "bloqueado: caracteres de control",
+                "protocolo '",
+                "loopback",
+            )
+        ):
+            return (
+                "Enlace bloqueado por el filtro de seguridad anti-SSRF (IP local, loopback o protocolo no permitido).",
+                "Solo se permiten enlaces públicos HTTP/HTTPS; revisa que la URL no apunte a localhost, 127.0.0.1, ::1 ni redes privadas."
+            )
         if "no space left on device" in err or "disk full" in err:
             return (
                 "No queda espacio libre suficiente en el disco de destino.",
@@ -1495,6 +1522,25 @@ class DiagnosticEngine:
             return (
                 "Error de verificación de certificado SSL en la conexión.",
                 "Comprueba tu conexión de red, proxy o fecha/hora del sistema."
+            )
+        if any(
+            k in err
+            for k in (
+                "timed out",
+                "timeout",
+                "connection reset",
+                "connection refused",
+                "getaddrinfo failed",
+                "temporary failure in name resolution",
+                "name or service not known",
+                "unable to download webpage",
+                "network is unreachable",
+                "remote end closed connection",
+            )
+        ):
+            return (
+                "Error de red o tiempo de espera agotado al conectar con el servidor.",
+                "Comprueba tu conexión a Internet, proxy o cortafuegos y reintenta la descarga desde la cola."
             )
         return (
             "Fallo técnico durante la extracción o descarga.",
@@ -1936,7 +1982,11 @@ def build_ydl_opts(
 
     if "outtmpl" not in ydl_opts:
         ydl_opts["outtmpl"] = {
-            "default": SecurityGuard.sanitize_naming_template(cfg.get("naming_template"))
+            "default": format_batch_naming_template(
+                cfg.get("naming_template"),
+                batch_index=cfg.get("batch_index"),
+                batch_pad=cfg.get("batch_pad", 2),
+            )
         }
 
     # Asegurar existencia de rutas configuradas y acotar longitud de nombre ante MAX_PATH en Windows
@@ -2003,6 +2053,198 @@ def build_ydl_opts(
             ydl_opts["concurrent_fragment_downloads"] = 1
 
     return ydl_opts
+
+
+def format_batch_naming_template(
+    template: str | None,
+    batch_index: int | None = None,
+    batch_pad: int = 2,
+) -> str:
+    """
+    Sanea la plantilla de salida y, si el ítem pertenece a un lote numerado,
+    antepone el índice conservando orden (ej. '01 - %(title).80s [%(resolution)s] [%(id)s].%(ext)s').
+    """
+    safe_tpl = SecurityGuard.sanitize_naming_template(template)
+    if batch_index is None:
+        return safe_tpl
+    try:
+        idx = int(batch_index)
+    except (TypeError, ValueError):
+        return safe_tpl
+    if idx < 1:
+        return safe_tpl
+    try:
+        pad = max(2, min(6, int(batch_pad or 2)))
+    except (TypeError, ValueError):
+        pad = 2
+    return f"{idx:0{pad}d} - {safe_tpl}"
+
+
+def parse_batch_txt_file(filepath: str, max_urls: int = 1000) -> dict:
+    """
+    Lee un archivo .txt en UTF-8 (errors='replace'), limpia espacios por línea,
+    ignora líneas vacías y comentarios '#', valida cada URL http/https con SecurityGuard
+    (anti-SSRF) y elimina duplicados preservando el orden original.
+    """
+    clean_path = str(filepath or "").strip()
+    result = {
+        "filepath": clean_path,
+        "valid_urls": [],
+        "duplicate_count": 0,
+        "rejected_items": [],
+        "ignored_lines": 0,
+        "truncated": False,
+    }
+    if not clean_path or not os.path.isfile(clean_path):
+        raise FileNotFoundError(f"El archivo no existe: {clean_path}")
+
+    seen = set()
+    limit = max(1, int(max_urls or 1000))
+    with open(clean_path, "r", encoding="utf-8", errors="replace") as f:
+        for line_no, raw_line in enumerate(f, start=1):
+            text = raw_line
+            if line_no == 1 and text.startswith("\ufeff"):
+                text = text.lstrip("\ufeff")
+            stripped = text.strip()
+            if not stripped or stripped.startswith("#"):
+                result["ignored_lines"] += 1
+                continue
+
+            if not SecurityGuard.is_url(stripped):
+                result["rejected_items"].append({
+                    "line": line_no,
+                    "raw": stripped[:180],
+                    "reason": "Protocolo no permitido o URL inválida (solo HTTP/HTTPS).",
+                })
+                continue
+
+            ok, clean_or_reason = SecurityGuard.validate_url(stripped)
+            if not ok:
+                result["rejected_items"].append({
+                    "line": line_no,
+                    "raw": stripped[:180],
+                    "reason": clean_or_reason,
+                })
+                continue
+
+            if clean_or_reason in seen:
+                result["duplicate_count"] += 1
+                continue
+
+            if len(result["valid_urls"]) >= limit:
+                result["truncated"] = True
+                break
+
+            seen.add(clean_or_reason)
+            result["valid_urls"].append(clean_or_reason)
+
+    return result
+
+
+class QueuePersistenceManager:
+    """Persiste y restaura ítems pendientes de la cola en portable_data/queue.json de forma atómica."""
+
+    SCHEMA_VERSION = 1
+
+    def __init__(self, filepath: str | None = None):
+        self._custom_path = filepath
+
+    @property
+    def filepath(self) -> str:
+        if self._custom_path:
+            return self._custom_path
+        return os.path.join(get_portable_data_dir(), "queue.json")
+
+    @staticmethod
+    def _sanitize_config_for_json(cfg: dict | None) -> dict:
+        if not isinstance(cfg, dict):
+            return {}
+        clean = {}
+        for k, v in cfg.items():
+            if isinstance(v, (str, int, float, bool)) or v is None:
+                clean[str(k)] = v
+        return clean
+
+    def save_pending(self, items: list[dict]) -> bool:
+        target = self.filepath
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            serialized = []
+            seen = set()
+            for entry in items or []:
+                if not isinstance(entry, dict):
+                    continue
+                url = str(entry.get("url") or "").strip()
+                if not url or url in seen:
+                    continue
+                state = str(entry.get("state") or "queued").strip().lower()
+                if state not in ("queued", "running"):
+                    continue
+                seen.add(url)
+                item_payload = {
+                    "url": url,
+                    "state": "queued",
+                    "config": self._sanitize_config_for_json(entry.get("config")),
+                }
+                for opt_k in ("batch_id", "batch_index", "batch_total", "batch_pad", "display_title"):
+                    if entry.get(opt_k) is not None:
+                        item_payload[opt_k] = entry[opt_k]
+                serialized.append(item_payload)
+
+            payload = {
+                "version": self.SCHEMA_VERSION,
+                "saved_at": datetime.now().isoformat(timespec="seconds"),
+                "items": serialized,
+            }
+            tmp_file = target + ".tmp"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_file, target)
+            return True
+        except Exception:
+            return False
+
+    def load_pending(self) -> list[dict]:
+        target = self.filepath
+        if not os.path.isfile(target):
+            return []
+        try:
+            with open(target, "r", encoding="utf-8", errors="replace") as f:
+                data = json.load(f)
+        except Exception:
+            return []
+
+        raw_items = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        if not isinstance(raw_items, list):
+            return []
+
+        restored = []
+        seen = set()
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            raw_url = str(entry.get("url") or "").strip()
+            if not raw_url or raw_url in seen:
+                continue
+            ok, clean_url = SecurityGuard.validate_url(raw_url)
+            if not ok or clean_url in seen:
+                continue
+            seen.add(clean_url)
+            restored_item = {
+                "url": clean_url,
+                "state": "queued",
+                "config": self._sanitize_config_for_json(entry.get("config")),
+            }
+            for opt_k in ("batch_id", "batch_index", "batch_total", "batch_pad", "display_title"):
+                if entry.get(opt_k) is not None:
+                    restored_item[opt_k] = entry[opt_k]
+            restored.append(restored_item)
+        return restored
+
+    def clear(self) -> bool:
+        return self.save_pending([])
 
 
 _OrigYoutubeDL = yt_dlp.YoutubeDL

@@ -617,7 +617,11 @@ class DownloadWorker(ManagedWorker):
             if removed_n > 0:
                 self._emit_log(f"[Temp] Limpiados {removed_n} archivo(s) .part/.part-Frag* previos antes de redescargar.")
 
-        safe_template = SecurityGuard.sanitize_naming_template(self.config.get("naming_template"))
+        safe_template = format_batch_naming_template(
+            self.config.get("naming_template"),
+            batch_index=self.config.get("batch_index"),
+            batch_pad=self.config.get("batch_pad", 2),
+        )
 
         if self.config.get("proxy"):
             ok_px, clean_px = SecurityGuard.validate_proxy(self.config["proxy"])
@@ -1114,6 +1118,28 @@ class EngineVersionCheckWorker(ManagedWorker):
                 self.update_available_signal.emit(curr_ver, latest_ver)
         except Exception:
             pass
+
+
+class BatchImportWorker(ManagedWorker):
+    """Lee y valida archivos .txt de enlaces en segundo plano sin bloquear la UI."""
+    finished_signal = Signal(dict)
+    error_signal = Signal(str)
+
+    def __init__(self, filepath: str, max_urls: int = 1000, parent=None):
+        super().__init__(parent)
+        self.filepath = str(filepath or "").strip()
+        self.max_urls = max(1, int(max_urls or 1000))
+
+    def run(self):
+        try:
+            if self.is_cancelled:
+                return
+            result = parse_batch_txt_file(self.filepath, max_urls=self.max_urls)
+            if not self.is_cancelled:
+                self.finished_signal.emit(result)
+        except Exception as e:
+            if not self.is_cancelled:
+                self.error_signal.emit(str(e))
 
 
 __all__ = [k for k in list(globals().keys()) if not k.startswith("__")]

@@ -215,7 +215,7 @@ def build_queue_view(win) -> QWidget:
     win.btn_import_txt = QPushButton(tr("queue.btn_import_txt"))
     win.btn_import_txt.setObjectName("CompactActionBtn")
     win.btn_import_txt.setMinimumHeight(32)
-    win.btn_import_txt.setToolTip("Importa una lista de enlaces desde un archivo .txt o .csv")
+    win.btn_import_txt.setToolTip(tr("queue.btn_import_txt_tip"))
     win.btn_import_txt.clicked.connect(win.import_batch_file)
     toolbar.addWidget(win.btn_import_txt)
 

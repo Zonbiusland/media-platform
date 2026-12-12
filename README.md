@@ -1,17 +1,17 @@
-# Media Platform — Studio Master v1.2.2 (Dragon Forge)
+# Media Platform — Studio Master v1.3.0 (Dragon Forge)
 
-[![Version: v1.2.2](https://img.shields.io/badge/Version-v1.2.2-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
+[![Version: v1.3.0](https://img.shields.io/badge/Version-v1.3.0-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-red.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![PySide6](https://img.shields.io/badge/UI-PySide6%20(LGPLv3)-green.svg)](https://wiki.qt.io/Qt_for_Python)
 
-> **[English](#english-documentation-v122)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v122)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
+> **[English](#english-documentation-v130)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v130)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
 
 ---
 
-## English Documentation (v1.2.2)
+## English Documentation (v1.3.0)
 
-**Media Platform v1.2.2 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, and lossless post-processing.
+**Media Platform v1.3.0 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, resilient batch downloading, and lossless post-processing.
 
 ### 1. Key Features
 
@@ -22,11 +22,16 @@
   * Strict mutual exclusion between external `cookies.txt` and browser cookies (when a valid `cookies.txt` is configured, the browser selector is visually disabled and `cookiesfrombrowser` is never passed; selecting `Ninguno` persists `""`).
   * Automatic UTF-8 BOM sanitization for `cookies.txt` and privacy-safe YouTube session validation (`LOGIN_INFO`/`SAPISID`) logged in the queue console.
   * YouTube 2026+ support with `remote_components=["ejs:github"]`, `js_runtimes={"deno": {}, "node": {}}`, and compatible `player_client=["tv", "web_safari", "web"]`.
+* **Batch `.txt` Import, Resilient Queue & Persistent Recovery (`portable_data/queue.json`):**
+  * **Import list (.txt)** button available both in the top capture bar and in the Transfer Queue, running off the UI thread (`BatchImportWorker`).
+  * Reads UTF-8 (`errors="replace"`), strips BOM/whitespace, ignores blank lines and `#` comments, deduplicates preserving original order, and validates every URL through `SecurityGuard` anti-SSRF filtering.
+  * Enqueues each link independently with batch ordering (`01 - %(title).80s...` with `windowsfilenames=True`). If any item fails (DRM, unsupported URL, local block, network error), it marks that row with its specific diagnostic and continues automatically with the next queued item without blocking popups.
+  * Atomically persists pending items in `portable_data/queue.json` and restores them cleanly on app restart.
 * **Resilient Fragmented Downloads & Windows Path Safety:**
   * Built-in resilience for long YouTube VODs and livestreams: `skip_unavailable_fragments=True`, `retries=15`, `fragment_retries=15`, `file_access_retries=5`, and automatic `concurrent_fragment_downloads=1` when using YouTube cookies to prevent mid-stream `403` / fragment failures.
   * Cross-platform filename safety (`windowsfilenames=True`, `restrictfilenames=False` to preserve accents/spaces while sanitizing forbidden Windows chars), bounded `%(title).80s` default template, dynamic Windows `MAX_PATH` guard, and automatic cleanup of orphan `.part` / `.part-Frag*` files on failure or **Force re-download**.
 * **Smart Queue, Local Library & FFmpeg Lab:** Non-destructive defaults (`SponsorBlock`, `SmartSponsor`, `LUFS`, and full-playlist auto-downloads off by default), explicit `Already downloaded (skipped)` status, **Force re-download** (`--force-overwrites`), one-click **Show file**, indexed SQLite (`WAL` mode) history with `SHA-256` verification, lossless `.mp4`/`.mkv` remuxing, and Discord/WhatsApp size-target compression (`< 10/25/50 MB`).
-* **Diagnostics, Security & Clean Lifecycle:** Smart error diagnostics (YouTube anti-bot vs. browser cookie locks, `No video formats found!`, Netscape `cookies.txt` format errors, Windows `[Errno 2]`, and live `Deno`/`Node.js` detection in **System & Security**), SSRF / DNS-rebinding guard (`SecurityGuard`), Zip-Slip defense, `SHA-256`-verified PyPI `yt-dlp` hot-swap updates with rollback, and clean child-process shutdown (`ProcessAndThreadRegistry`).
+* **Diagnostics, Security & Clean Lifecycle:** Smart error diagnostics (YouTube anti-bot vs. browser cookie locks, `No video formats found!`, Netscape `cookies.txt` format errors, DRM, unsupported URLs, Windows `[Errno 2]`, and live `Deno`/`Node.js` detection in **System & Security**), SSRF / DNS-rebinding guard (`SecurityGuard`), Zip-Slip defense, `SHA-256`-verified PyPI `yt-dlp` hot-swap updates with rollback, and clean child-process shutdown (`ProcessAndThreadRegistry`).
 
 ### 2. Quick Start
 
@@ -71,7 +76,7 @@ python3 -m venv .venv
 ### 3. Quick Help / FAQ
 
 * **Where is `portable_data/` stored?**
-  Directly alongside the executable (`MediaPlatform.exe` / `MediaPlatform`) or inside the project root when running from source. It holds `settings.json`, `media_library.db`, hot-swapped `plugins/`, `bin/` (`ffmpeg`/`ffprobe`/`deno`), `cache/` (portable EJS cache, disabled in strict privacy mode), and `temp/`. Deleting or moving the folder keeps everything self-contained.
+  Directly alongside the executable (`MediaPlatform.exe` / `MediaPlatform`) or inside the project root when running from source. It holds `settings.json`, `queue.json` (pending transfer queue persistence), `media_library.db`, hot-swapped `plugins/`, `bin/` (`ffmpeg`/`ffprobe`/`deno`), `cache/` (portable EJS cache, disabled in strict privacy mode), and `temp/`. Deleting or moving the folder keeps everything self-contained.
 * **How do I update `yt-dlp`, `FFmpeg`, and `Deno`?**
   * **`yt-dlp`:** Open **System & Security → Update yt-dlp Engine Now** (or keep auto-update enabled). It downloads the official PyPI wheel, verifies its `SHA-256` digest, installs it into `portable_data/plugins/`, and supports one-click rollback.
   * **`FFmpeg` / `FFprobe` / `Deno`:** Portable builds already bundle them in `_internal/` and `portable_data/bin/`. Check **System & Security** to confirm all three are detected.
@@ -89,15 +94,16 @@ media-platform/
 ├── descargador_definitivo.pyw               # Entry point & SSL/PATH/plugin bootstrap
 ├── locales/                                 # External JSON catalogs (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py                          # Package exports & version (1.2.2)
-│   ├── core.py                              # Settings, build_ydl_opts, SecurityGuard, SQLite, FFmpeg, Diagnostics
-│   ├── workers.py                           # Async QThread workers (yt-dlp, SmartSponsor, FFmpeg)
+│   ├── __init__.py                          # Package exports & version (1.3.0)
+│   ├── core.py                              # Settings, build_ydl_opts, batch parser, queue store, SecurityGuard, SQLite, FFmpeg
+│   ├── workers.py                           # Async QThread workers (yt-dlp, BatchImportWorker, SmartSponsor, FFmpeg)
 │   ├── themes.py                            # Dragon Forge / ergonomic QSS & asset loader
 │   ├── i18n.py                              # Locale detection & translation loader
 │   ├── ui.py                                # MainWindow & controller logic
 │   ├── assets/                              # Dragon Forge visual assets
 │   └── views/                               # Modular UI tabs (capturer, queue, library, ffmpeg_lab, settings)
-└── tests/                                   # Automated pytest suite (77 tests)
+└── tests/                                   # Automated pytest suite (86 tests)
+    ├── test_batch_import_and_queue.py       # Batch .txt import, anti-SSRF, resilient continuation & queue.json persistence
     ├── test_cookies_and_youtube_opts.py     # Cookie priority, EJS/YouTube clients, BOM, Windows filenames & resilience
     ├── test_database.py                     # SQLite WAL & strict privacy mode
     ├── test_engine_update.py                # Hot-swap SHA-256, rollback, retry & overwrite flags
@@ -118,9 +124,9 @@ media-platform/
 
 ---
 
-## Documentación en Español (v1.2.2)
+## Documentación en Español (v1.3.0)
 
-**Media Platform v1.2.2 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube y posprocesado sin pérdida.
+**Media Platform v1.3.0 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube, descarga por lotes resiliente y posprocesado sin pérdida.
 
 ### 1. Características principales
 
@@ -131,11 +137,16 @@ media-platform/
   * Exclusión mutua estricta entre `cookies.txt` y navegador: al cargar un `cookies.txt` válido se deshabilita visualmente el desplegable de navegador y nunca se envía `cookiesfrombrowser`; al seleccionar `Ninguno` se guarda `""`.
   * Limpieza automática de BOM UTF-8 en `cookies.txt` y comprobación segura de sesión YouTube (`LOGIN_INFO`/`SAPISID`) visible en el registro de la cola.
   * Compatibilidad YouTube 2026+ con `remote_components=["ejs:github"]`, `js_runtimes={"deno": {}, "node": {}}` y `player_client=["tv", "web_safari", "web"]`.
+* **Importación por lotes `.txt`, cola resiliente y persistencia (`portable_data/queue.json`):**
+  * Botón **Importar lista (.txt)** disponible tanto en la barra superior de captura como en la **Cola de Transferencias**, ejecutado en segundo plano (`BatchImportWorker`) sin bloquear la UI.
+  * Lee UTF-8 (`errors="replace"`), limpia BOM/espacios, ignora líneas vacías y comentarios `#`, elimina duplicados conservando el orden original y valida cada URL mediante `SecurityGuard` (anti-SSRF).
+  * Encola cada enlace de forma independiente con numeración de lote (`01 - %(title).80s...` y `windowsfilenames=True`). Si un ítem falla (DRM, URL no soportada, bloqueo local o error de red), marca su diagnóstico específico en la fila/log y continúa automáticamente con el resto de la cola sin diálogos bloqueantes.
+  * Guarda atómicamente los ítems pendientes en `portable_data/queue.json` para restaurarlos si se cierra la aplicación.
 * **Resiliencia en directos/VODs largos y nombres seguros en Windows:**
   * Opciones de resiliencia integradas: `skip_unavailable_fragments=True`, `retries=15`, `fragment_retries=15`, `file_access_retries=5` y limitación automática a `concurrent_fragment_downloads=1` cuando se usan cookies de YouTube para evitar bloqueos `403` o caídas a mitad de descarga.
   * Saneamiento compatible con Windows (`windowsfilenames=True`, `restrictfilenames=False` para conservar tildes y espacios saneando `:`, `?`, `*`, `"`, `<`, `>`, `|`, `/`, `\`), plantilla por defecto acotada `%(title).80s`, protección dinámica frente a `MAX_PATH` en Windows y limpieza automática de fragmentos huérfanos `.part` / `.part-Frag*` al fallar o al pulsar **Forzar redescarga**.
 * **Cola inteligente, Videoteca SQLite y Laboratorio FFmpeg:** Valores no destructivos por defecto (`SponsorBlock`, `SmartSponsor`, `LUFS` y listas completas desactivados), estado explícito `Ya descargado (omitido)`, **Forzar redescarga** (`--force-overwrites`), botón directo **Mostrar archivo**, historial SQLite (`WAL`) con `SHA-256`, remultiplexado `.mp4`/`.mkv` sin pérdida y compresión por tamaño objetivo (`< 10/25/50 MB` para Discord/WhatsApp).
-* **Diagnóstico, seguridad y ciclo de vida limpio:** Diagnóstico específico para bloqueo anti-bot de YouTube (sin falsos avisos de cookies del navegador ni auto-update falso), `No video formats found!`, `cookies.txt` no Netscape, `[Errno 2]` de Windows y detección de `Runtime JS (Deno / Node)` en **Sistema y Seguridad**; protección anti-SSRF / DNS-rebinding (`SecurityGuard`), defensa Zip-Slip, actualización en caliente de `yt-dlp` con `SHA-256` y rollback, y cierre ordenado de subprocesos (`ProcessAndThreadRegistry`).
+* **Diagnóstico, seguridad y ciclo de vida limpio:** Diagnóstico específico para bloqueo anti-bot de YouTube (sin falsos avisos de cookies del navegador ni auto-update falso), `No video formats found!`, `cookies.txt` no Netscape, DRM, URLs no soportadas, `[Errno 2]` de Windows y detección de `Runtime JS (Deno / Node)` en **Sistema y Seguridad**; protección anti-SSRF / DNS-rebinding (`SecurityGuard`), defensa Zip-Slip, actualización en caliente de `yt-dlp` con `SHA-256` y rollback, y cierre ordenado de subprocesos (`ProcessAndThreadRegistry`).
 
 ### 2. Guía rápida de uso
 
@@ -180,7 +191,7 @@ python3 -m venv .venv
 ### 3. Ayuda rápida / FAQ
 
 * **¿Dónde se guarda `portable_data/`?**
-  Junto al ejecutable (`MediaPlatform.exe` / `MediaPlatform`) o en la raíz del proyecto si ejecutas desde fuente. Contiene `settings.json`, `media_library.db`, `plugins/`, `bin/` (`ffmpeg`/`ffprobe`/`deno`), `cache/` (caché portable EJS, desactivada en modo privacidad estricta) y `temp/`.
+  Junto al ejecutable (`MediaPlatform.exe` / `MediaPlatform`) o en la raíz del proyecto si ejecutas desde fuente. Contiene `settings.json`, `queue.json` (persistencia de cola pendiente), `media_library.db`, `plugins/`, `bin/` (`ffmpeg`/`ffprobe`/`deno`), `cache/` (caché portable EJS, desactivada en modo privacidad estricta) y `temp/`.
 * **¿Cómo se actualizan `yt-dlp`, `FFmpeg` y `Deno`?**
   * **`yt-dlp`:** Desde **Sistema y Seguridad → Actualizar Motor yt-dlp Ahora** (o con auto-actualización activa). Descarga el wheel oficial de PyPI, valida su `SHA-256`, lo instala en `portable_data/plugins/` y permite rollback en un clic.
   * **`FFmpeg` / `FFprobe` / `Deno`:** Los paquetes portables ya los incluyen en `_internal/` y `portable_data/bin/`. Puedes comprobar en **Sistema y Seguridad** que todos aparecen detectados.
@@ -198,15 +209,16 @@ media-platform/
 ├── descargador_definitivo.pyw               # Punto de entrada y arranque SSL/PATH/plugins
 ├── locales/                                 # Catálogos JSON externos (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py                          # Exportación del paquete y versión (1.2.2)
-│   ├── core.py                              # Ajustes, build_ydl_opts, SecurityGuard, SQLite, FFmpeg y Diagnóstico
-│   ├── workers.py                           # Hilos QThread (yt-dlp, SmartSponsor, FFmpeg)
+│   ├── __init__.py                          # Exportación del paquete y versión (1.3.0)
+│   ├── core.py                              # Ajustes, build_ydl_opts, parser lotes, queue.json, SecurityGuard, SQLite, FFmpeg
+│   ├── workers.py                           # Hilos QThread (yt-dlp, BatchImportWorker, SmartSponsor, FFmpeg)
 │   ├── themes.py                            # Temas Dragon Forge / ergonómicos y carga de activos
 │   ├── i18n.py                              # Detección de idioma y gestor de traducciones
 │   ├── ui.py                                # MainWindow y coordinador de interfaz
 │   ├── assets/                              # Activos visuales Dragon Forge
 │   └── views/                               # Vistas modulares (capturer, queue, library, ffmpeg_lab, settings)
-└── tests/                                   # Suite automatizada pytest (77 tests)
+└── tests/                                   # Suite automatizada pytest (86 tests)
+    ├── test_batch_import_and_queue.py       # Importación .txt, anti-SSRF, continuidad ante errores y persistencia queue.json
     ├── test_cookies_and_youtube_opts.py     # Prioridad cookies, EJS/YouTube, BOM, nombres Windows y resiliencia
     ├── test_database.py                     # SQLite WAL y modo privacidad estricta
     ├── test_engine_update.py                # Hot-swap SHA-256, rollback, reintento y sobrescritura

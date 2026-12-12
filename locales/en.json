@@ -52,6 +52,9 @@
   "omnibar.transcript": "Extract .TXT Script",
   "omnibar.transcript_busy": "Extracting .TXT...",
   "omnibar.transcript_tip": "Download and clean video subtitles into a plain text .txt script",
+  "omnibar.import_txt": "Import list (.txt)",
+  "omnibar.import_txt_busy": "Importing...",
+  "omnibar.import_txt_tip": "Import a .txt file with URLs (one per line, supports # comments) and enqueue each numbered item",
   "omnibar.download": "Download",
   "omnibar.download_tip": "Add the link to the transfer queue with current settings",
 
@@ -111,7 +114,8 @@
 
   "queue.card_title": "Transfer Queue",
   "queue.card_sub": "Manage active, paused, or completed tasks (right-click any row for more actions)",
-  "queue.btn_import_txt": "Import TXT / CSV",
+  "queue.btn_import_txt": "Import list (.txt)",
+  "queue.btn_import_txt_tip": "Import a list of HTTP/HTTPS links from a .txt file (ignores empty lines and # comments)",
   "queue.btn_paste_batch": "Paste batch",
   "queue.btn_pause": "Pause",
   "queue.btn_resume": "Resume",
@@ -212,7 +216,7 @@
   "security.btn_about": "About / GPLv3 License",
   "security.gpl_title": "About / Free Software (GNU GPLv3+)",
   "security.gpl_sub": "Distributed under the GNU General Public License v3.0 or later (SPDX: GPL-3.0-or-later)",
-  "security.gpl_body": "Media Platform v1.2.2 — Copyright (C) 2026 Media Platform Authors & Contributors.\n100% free, auditable software with zero telemetry • Repository: https://github.com/Zonbiusland/media-platform\nIntegrated free software components: PySide6 / Qt6 (LGPLv3) • yt-dlp / yt-dlp-ejs (The Unlicense / Public Domain) • Deno (MIT) • FFmpeg / FFprobe (LGPLv2.1+ / GPLv2+) • optional faster-whisper (MIT) • Dragon Forge artwork (GPLv3+).",
+  "security.gpl_body": "Media Platform v1.3.0 — Copyright (C) 2026 Media Platform Authors & Contributors.\n100% free, auditable software with zero telemetry • Repository: https://github.com/Zonbiusland/media-platform\nIntegrated free software components: PySide6 / Qt6 (LGPLv3) • yt-dlp / yt-dlp-ejs (The Unlicense / Public Domain) • Deno (MIT) • FFmpeg / FFprobe (LGPLv2.1+ / GPLv2+) • optional faster-whisper (MIT) • Dragon Forge artwork (GPLv3+).",
 
   "diag.header": "SYSTEM ENGINES — Media Platform v{version}",
   "diag.yt_ver": "• Active yt-dlp version        : {version}",
@@ -288,7 +292,11 @@
   "dialog.ff_err_title": "FFmpeg Error",
   "dialog.select_folder_title": "Select output folder",
   "dialog.select_media_title": "Select media file",
-  "dialog.import_batch_title": "Import link list",
+  "dialog.import_batch_title": "Import link list (.txt)",
+  "dialog.import_batch_filter": "Link lists (*.txt);;All files (*.*)",
+  "dialog.import_batch_empty": "No valid HTTP/HTTPS URLs were found in the selected file.\n\nMake sure each link is on its own line, uses http/https, and is not a blocked local address.",
+  "dialog.import_batch_err_title": "List Import Error (.txt)",
+  "dialog.import_batch_err_msg": "Could not read the selected file:\n{err}",
   "dialog.about_title": "About / GNU GPLv3 License",
   "dialog.about_body": "Media Platform — Studio Master v{version}\nCopyright (C) 2026 Media Platform Authors & Contributors\nSPDX-License-Identifier: GPL-3.0-or-later\nRepository: https://github.com/Zonbiusland/media-platform\n\nThis program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.\n\nThis program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\nLicenses of integrated free software components:\n• Media Platform & SmartSponsorDetector : GNU GPLv3+\n• PySide6 / Qt6 : GNU LGPLv3\n• yt-dlp : The Unlicense (Public Domain)\n• FFmpeg / FFprobe : GNU LGPLv2.1+ / GPLv2+\n• faster-whisper (optional) : MIT License\n• Artwork & Iconography : Custom QPainter vector rendering & Dragon Forge assets (GPLv3+)\n\nSee LICENSE and THIRD_PARTY_NOTICES.md in the project root for full license texts.",
 
