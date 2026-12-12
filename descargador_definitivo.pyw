@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.0.0)
+# Media Platform (Studio Master v1.3.0)
 # Copyright (C) 2026 Autores y colaboradores de Media Platform
 #
 # Este programa es software libre: puede redistribuirlo y/o modificarlo bajo

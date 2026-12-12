@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.0.0) — Paquete de Vistas Modulares (GPLv3+)
+# Media Platform (Studio Master v1.3.0) — Paquete de Vistas Modulares (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from ..core import *
 from ..themes import *

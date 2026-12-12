@@ -331,7 +331,7 @@ class EngineHotSwapManager:
             try:
                 req = urllib.request.Request(
                     "https://pypi.org/pypi/yt-dlp/json",
-                    headers={"User-Agent": "MediaPlatform/1.0.0"}
+                    headers={"User-Agent": "MediaPlatform/1.3.0"}
                 )
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     data = json.loads(resp.read(5 * 1024 * 1024).decode("utf-8"))
@@ -353,7 +353,7 @@ class EngineHotSwapManager:
                 if len(expected_sha256) != 64 or not all(c in "0123456789abcdef" for c in expected_sha256):
                     return False, "PyPI no proporcionó un hash SHA-256 válido para verificar el paquete."
 
-                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.0.0"})
+                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.3.0"})
                 hasher = hashlib.sha256()
                 downloaded = 0
                 with urllib.request.urlopen(req_whl, timeout=25) as resp_whl, open(tmp_whl, "wb") as out_f:
@@ -503,7 +503,7 @@ class EngineHotSwapManager:
             curr_ver = str(getattr(yt_dlp.version, "__version__", "") or "").strip()
             req = urllib.request.Request(
                 "https://pypi.org/pypi/yt-dlp/json",
-                headers={"User-Agent": "MediaPlatform/1.0.0"}
+                headers={"User-Agent": "MediaPlatform/1.3.0"}
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
