@@ -95,6 +95,7 @@ class TestI18nCatalogsAndParity:
         assert sm.defaults["sponsorblock"] is False
         assert sm.defaults["smart_sponsor"] is False
         assert sm.defaults["loudnorm"] is False
+        assert sm.defaults["queue_post_action"] == "notify"
 
     def test_subtitle_resolver_presets_and_track_chains(self):
         info = {

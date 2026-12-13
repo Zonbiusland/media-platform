@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.1) — Ventana Principal y Coordinador UI (GPLv3+)
+# Media Platform (Studio Master v1.3.2) — Ventana Principal y Coordinador UI (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from .core import *
 from .i18n import *
@@ -156,8 +156,204 @@ class SelectionDialog(QDialog):
         self.accept()
 
 
+class BatchImportPreviewDialog(QDialog):
+    def __init__(self, parent, parsed_result: dict):
+        super().__init__(parent)
+        self.setWindowTitle(tr("batch_preview.title"))
+        self.resize(880, 580)
+
+        self.parsed_result = dict(parsed_result or {})
+        self.valid_urls = list(self.parsed_result.get("valid_urls") or [])
+        raw_valid_items = list(self.parsed_result.get("valid_items") or [])
+        if len(raw_valid_items) == len(self.valid_urls):
+            self.valid_items = list(raw_valid_items)
+        else:
+            self.valid_items = [
+                {"index": i, "line": None, "url": u}
+                for i, u in enumerate(self.valid_urls, start=1)
+            ]
+        self.rejected_items = list(self.parsed_result.get("rejected_items") or [])
+        self.duplicate_count = int(self.parsed_result.get("duplicate_count") or 0)
+        self.ignored_lines = int(self.parsed_result.get("ignored_lines") or 0)
+        self.comment_lines = int(self.parsed_result.get("comment_lines") or 0)
+        self.empty_lines = int(self.parsed_result.get("empty_lines") or 0)
+        self.truncated = bool(self.parsed_result.get("truncated", False))
+        src_name = os.path.basename(str(self.parsed_result.get("filepath") or "lista.txt"))
+
+        if parent and hasattr(parent, "_active_ergonomic_theme"):
+            self.setStyleSheet(ErgonomicThemeEngine.build_qss(parent._active_ergonomic_theme))
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+
+        hdr_card = QFrame()
+        hdr_card.setObjectName("PageHeaderBar")
+        hdr_lay = QVBoxLayout(hdr_card)
+        hdr_lay.setContentsMargins(16, 12, 16, 12)
+        hdr_lay.setSpacing(3)
+        lbl_h = QLabel(tr("batch_preview.title"))
+        lbl_h.setObjectName("PageHeaderTitle")
+        subtitle_text = tr("batch_preview.subtitle", filename=src_name)
+        if self.truncated:
+            subtitle_text += " " + tr("batch_preview.truncated_note", limit=len(self.valid_urls))
+        lbl_s = QLabel(subtitle_text)
+        lbl_s.setObjectName("PageHeaderDesc")
+        lbl_s.setWordWrap(True)
+        hdr_lay.addWidget(lbl_h)
+        hdr_lay.addWidget(lbl_s)
+        layout.addWidget(hdr_card)
+
+        stats_bar = QHBoxLayout()
+        stats_bar.setSpacing(10)
+
+        def _make_stat_tile(title_text: str, value_text: str, tip_text: str = "") -> tuple[QFrame, QLabel]:
+            tile = QFrame()
+            tile.setObjectName("MetricTile")
+            t_lay = QVBoxLayout(tile)
+            t_lay.setContentsMargins(10, 6, 10, 6)
+            t_lay.setSpacing(2)
+            lbl_t = QLabel(title_text)
+            lbl_t.setObjectName("TileLabel")
+            lbl_v = QLabel(value_text)
+            lbl_v.setObjectName("TileValue")
+            if tip_text:
+                tile.setToolTip(tip_text)
+                lbl_t.setToolTip(tip_text)
+                lbl_v.setToolTip(tip_text)
+            t_lay.addWidget(lbl_t)
+            t_lay.addWidget(lbl_v)
+            return tile, lbl_v
+
+        tile_valid, self.lbl_stat_valid = _make_stat_tile(
+            tr("batch_preview.stat_valid"), str(len(self.valid_urls))
+        )
+        tile_dup, self.lbl_stat_duplicates = _make_stat_tile(
+            tr("batch_preview.stat_duplicates"), str(self.duplicate_count)
+        )
+        ignored_tip = tr(
+            "batch_preview.stat_ignored_tip",
+            comments=self.comment_lines,
+            empty=self.empty_lines,
+        )
+        tile_ign, self.lbl_stat_ignored = _make_stat_tile(
+            tr("batch_preview.stat_ignored"), str(self.ignored_lines), ignored_tip
+        )
+        tile_rej, self.lbl_stat_rejected = _make_stat_tile(
+            tr("batch_preview.stat_rejected"), str(len(self.rejected_items))
+        )
+        for t_frame in (tile_valid, tile_dup, tile_ign, tile_rej):
+            stats_bar.addWidget(t_frame, stretch=1)
+        layout.addLayout(stats_bar)
+
+        self.lbl_valid_title = QLabel(tr("batch_preview.valid_list_title", count=len(self.valid_urls)))
+        self.lbl_valid_title.setObjectName("SubCardTitle")
+        layout.addWidget(self.lbl_valid_title)
+
+        self.table_valid = QTableWidget(0, 3)
+        self.table_valid.setHorizontalHeaderLabels([
+            tr("batch_preview.col_order"),
+            tr("batch_preview.col_line"),
+            tr("batch_preview.col_url"),
+        ])
+        self.table_valid.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table_valid.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table_valid.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table_valid.setAlternatingRowColors(True)
+        self.table_valid.verticalHeader().setVisible(False)
+        self.table_valid.verticalHeader().setDefaultSectionSize(32)
+        self.table_valid.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table_valid.setEditTriggers(QAbstractItemView.NoEditTriggers)
+
+        total = len(self.valid_items)
+        pad = max(2, len(str(max(1, total))))
+        for pos, entry in enumerate(self.valid_items, start=1):
+            row = self.table_valid.rowCount()
+            self.table_valid.insertRow(row)
+            idx_val = int(entry.get("index") or pos)
+            line_no = entry.get("line")
+            url_str = str(entry.get("url") or "")
+
+            it_ord = QTableWidgetItem(f"[{idx_val:0{pad}d}/{total:0{pad}d}]")
+            it_ord.setTextAlignment(Qt.AlignCenter)
+            it_line = QTableWidgetItem(str(line_no) if line_no is not None else "—")
+            it_line.setTextAlignment(Qt.AlignCenter)
+            it_url = QTableWidgetItem(url_str)
+            it_url.setToolTip(url_str)
+
+            self.table_valid.setItem(row, 0, it_ord)
+            self.table_valid.setItem(row, 1, it_line)
+            self.table_valid.setItem(row, 2, it_url)
+
+        layout.addWidget(self.table_valid, stretch=2)
+
+        self.lbl_rejected_title = QLabel(
+            tr("batch_preview.rejected_list_title", count=len(self.rejected_items))
+        )
+        self.lbl_rejected_title.setObjectName("SubCardTitle")
+        layout.addWidget(self.lbl_rejected_title)
+
+        self.table_rejected = QTableWidget(0, 3)
+        self.table_rejected.setHorizontalHeaderLabels([
+            tr("batch_preview.col_line"),
+            tr("batch_preview.col_raw"),
+            tr("batch_preview.col_reason"),
+        ])
+        self.table_rejected.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table_rejected.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
+        self.table_rejected.setColumnWidth(1, 260)
+        self.table_rejected.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table_rejected.setAlternatingRowColors(True)
+        self.table_rejected.verticalHeader().setVisible(False)
+        self.table_rejected.verticalHeader().setDefaultSectionSize(30)
+        self.table_rejected.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table_rejected.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table_rejected.setMaximumHeight(160)
+
+        for rej in self.rejected_items:
+            row = self.table_rejected.rowCount()
+            self.table_rejected.insertRow(row)
+            r_line = str(rej.get("line", "?"))
+            r_raw = str(rej.get("raw") or "")
+            r_reason = str(rej.get("reason") or "")
+
+            it_rline = QTableWidgetItem(r_line)
+            it_rline.setTextAlignment(Qt.AlignCenter)
+            it_rraw = QTableWidgetItem(r_raw)
+            it_rraw.setToolTip(r_raw)
+            it_rreason = QTableWidgetItem(r_reason)
+            it_rreason.setToolTip(r_reason)
+
+            self.table_rejected.setItem(row, 0, it_rline)
+            self.table_rejected.setItem(row, 1, it_rraw)
+            self.table_rejected.setItem(row, 2, it_rreason)
+
+        has_rejected = bool(self.rejected_items)
+        self.lbl_rejected_title.setVisible(has_rejected)
+        self.table_rejected.setVisible(has_rejected)
+        layout.addWidget(self.table_rejected, stretch=1)
+
+        bottom_bar = QHBoxLayout()
+        bottom_bar.setSpacing(10)
+        bottom_bar.addStretch()
+
+        self.btn_cancel = QPushButton(tr("action.cancel"))
+        self.btn_cancel.setMinimumHeight(36)
+        self.btn_cancel.clicked.connect(self.reject)
+        bottom_bar.addWidget(self.btn_cancel)
+
+        self.btn_confirm = QPushButton(tr("batch_preview.btn_confirm", count=len(self.valid_urls)))
+        self.btn_confirm.setMinimumHeight(36)
+        self.btn_confirm.setObjectName("AccentButton")
+        self.btn_confirm.setEnabled(bool(self.valid_urls))
+        self.btn_confirm.clicked.connect(self.accept)
+        bottom_bar.addWidget(self.btn_confirm)
+
+        layout.addLayout(bottom_bar)
+
+
 class MainWindow(QMainWindow):
-    APP_VERSION = "1.3.1"
+    APP_VERSION = "1.3.2"
 
     PAGE_META_KEYS = [
         ("capture", "nav.capture", "nav.capture_desc"),
@@ -1037,6 +1233,12 @@ class MainWindow(QMainWindow):
         self.chk_live_start.setChecked(bool(d.get("live_from_start", False)))
         self.chk_loudnorm.setChecked(bool(d.get("loudnorm", False)))
         self.combo_sub_langs.setCurrentText(d.get("sub_langs", "Español (España) [es-ES]"))
+        saved_post_action = normalize_queue_post_action(d.get("queue_post_action"))
+        if hasattr(self, "combo_post_action") and self.combo_post_action is not None:
+            self.combo_post_action.blockSignals(True)
+            idx_pa = self.combo_post_action.findData(saved_post_action)
+            self.combo_post_action.setCurrentIndex(idx_pa if idx_pa >= 0 else 0)
+            self.combo_post_action.blockSignals(False)
         self.db.privacy_mode = self.chk_privacy.isChecked()
         if hasattr(self, "chk_auto_update_engine") and self.chk_auto_update_engine is not None:
             self.chk_auto_update_engine.setChecked(bool(d.get("auto_update_engine", True)))
@@ -1048,6 +1250,17 @@ class MainWindow(QMainWindow):
         if raw_b is None:
             raw_b = self.combo_cookies.currentText()
         return normalize_cookies_browser(raw_b)
+
+    def _selected_post_action(self) -> str:
+        if not hasattr(self, "combo_post_action") or self.combo_post_action is None:
+            return normalize_queue_post_action(self.settings.data.get("queue_post_action"))
+        raw_act = self.combo_post_action.currentData()
+        if raw_act is None:
+            raw_act = self.combo_post_action.currentText()
+        return normalize_queue_post_action(raw_act)
+
+    def _on_post_action_changed(self, _index: int = -1):
+        self.settings.save({"queue_post_action": self._selected_post_action()})
 
     def save_current_settings(self):
         cfile = self.ux_cookies_file_edit.text().strip() if hasattr(self, "ux_cookies_file_edit") and self.ux_cookies_file_edit else ""
@@ -1080,7 +1293,8 @@ class MainWindow(QMainWindow):
             "split_chapters": self.chk_split_chapters.isChecked(),
             "live_from_start": self.chk_live_start.isChecked(),
             "loudnorm": self.chk_loudnorm.isChecked(),
-            "sub_langs": self.combo_sub_langs.currentText()
+            "sub_langs": self.combo_sub_langs.currentText(),
+            "queue_post_action": self._selected_post_action(),
         })
 
     def _current_config(self):
@@ -1744,7 +1958,7 @@ class MainWindow(QMainWindow):
         completed = sum(1 for info in self.task_info.values() if info["state"] == "completed")
 
         if active == 0 and queued == 0 and completed > 0:
-            action = str(self.combo_post_action.currentData() or self.combo_post_action.currentText())
+            action = self._selected_post_action()
             act_low = action.lower()
             if action == "notify" or "notificaci" in act_low:
                 self.tray.showMessage(
@@ -2004,21 +2218,33 @@ class MainWindow(QMainWindow):
         valid_urls = list(result.get("valid_urls") or [])
         rejected = list(result.get("rejected_items") or [])
         dup_count = int(result.get("duplicate_count") or 0)
+        ignored_lines = int(result.get("ignored_lines") or 0)
         src_name = os.path.basename(str(result.get("filepath") or "lista.txt"))
 
-        for rej in rejected[:30]:
-            self.append_download_log(
-                f"[Lote .txt] Línea {rej.get('line', '?')} omitida ({rej.get('raw', '')}): {rej.get('reason', '')}"
-            )
-        if len(rejected) > 30:
-            self.append_download_log(f"[Lote .txt] ... y {len(rejected) - 30} línea(s) adicional(es) omitida(s).")
+        def _log_rejected_items():
+            for rej in rejected[:30]:
+                self.append_download_log(
+                    f"[Lote .txt] Línea {rej.get('line', '?')} omitida ({rej.get('raw', '')}): {rej.get('reason', '')}"
+                )
+            if len(rejected) > 30:
+                self.append_download_log(f"[Lote .txt] ... y {len(rejected) - 30} línea(s) adicional(es) omitida(s).")
 
         if not valid_urls:
+            _log_rejected_items()
             self.append_download_log(
-                f"[Lote .txt] '{src_name}' sin URLs válidas ({len(rejected)} rechazadas, {dup_count} duplicadas)."
+                f"[Lote .txt] '{src_name}' sin URLs válidas ({len(rejected)} rechazadas, {dup_count} duplicadas, {ignored_lines} comentarios/vacías)."
             )
             QMessageBox.warning(self, tr("dialog.notice_title"), tr("dialog.import_batch_empty"))
             return
+
+        preview_dlg = BatchImportPreviewDialog(self, result)
+        if preview_dlg.exec() != QDialog.Accepted:
+            self.append_download_log(
+                f"[Lote .txt] Importación de '{src_name}' cancelada por el usuario ({len(valid_urls)} enlace(s) no encolados)."
+            )
+            return
+
+        _log_rejected_items()
 
         batch_id = uuid.uuid4().hex
         total = len(valid_urls)
@@ -2049,6 +2275,7 @@ class MainWindow(QMainWindow):
         self.append_download_log(
             f"[Lote .txt] '{src_name}': {added} enlace(s) encolado(s)"
             + (f", {dup_count} duplicado(s) omitido(s)" if dup_count else "")
+            + (f", {ignored_lines} comentario(s)/vacía(s) ignorada(s)" if ignored_lines else "")
             + (f", {len(rejected)} rechazado(s)" if rejected else "")
             + (" (límite de 1000 alcanzado)" if result.get("truncated") else "")
             + "."

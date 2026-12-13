@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.1) — Vista de Cola de Transferencias (GPLv3+)
+# Media Platform (Studio Master v1.3.2) — Vista de Cola de Transferencias (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from ..core import *
 from ..themes import *
@@ -422,6 +422,7 @@ def build_queue_view(win) -> QWidget:
     ]
     for action_id, post_tr_key in win._post_action_keys:
         win.combo_post_action.addItem(tr(post_tr_key), action_id)
+    win.combo_post_action.currentIndexChanged.connect(win._on_post_action_changed)
     post_bar.addWidget(win.combo_post_action)
     post_bar.addStretch()
     win.queue_card.main_layout.addLayout(post_bar)

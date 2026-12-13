@@ -331,7 +331,7 @@ class EngineHotSwapManager:
             try:
                 req = urllib.request.Request(
                     "https://pypi.org/pypi/yt-dlp/json",
-                    headers={"User-Agent": "MediaPlatform/1.3.1"}
+                    headers={"User-Agent": "MediaPlatform/1.3.2"}
                 )
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     data = json.loads(resp.read(5 * 1024 * 1024).decode("utf-8"))
@@ -353,7 +353,7 @@ class EngineHotSwapManager:
                 if len(expected_sha256) != 64 or not all(c in "0123456789abcdef" for c in expected_sha256):
                     return False, "PyPI no proporcionó un hash SHA-256 válido para verificar el paquete."
 
-                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.3.1"})
+                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.3.2"})
                 hasher = hashlib.sha256()
                 downloaded = 0
                 with urllib.request.urlopen(req_whl, timeout=25) as resp_whl, open(tmp_whl, "wb") as out_f:
@@ -503,7 +503,7 @@ class EngineHotSwapManager:
             curr_ver = str(getattr(yt_dlp.version, "__version__", "") or "").strip()
             req = urllib.request.Request(
                 "https://pypi.org/pypi/yt-dlp/json",
-                headers={"User-Agent": "MediaPlatform/1.3.1"}
+                headers={"User-Agent": "MediaPlatform/1.3.2"}
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
@@ -661,6 +661,26 @@ def normalize_cookies_browser(value) -> str:
     return clean.lower()
 
 
+VALID_QUEUE_POST_ACTIONS = ("notify", "open_dir", "quit", "sleep", "shutdown")
+
+
+def normalize_queue_post_action(value) -> str:
+    """Normaliza la acción posterior al finalizar la cola hacia un identificador canónico válido."""
+    clean = str(value or "").strip()
+    low = clean.lower()
+    if low in VALID_QUEUE_POST_ACTIONS:
+        return low
+    if "abrir carpeta" in low or "open downloads" in low:
+        return "open_dir"
+    if "cerrar media platform" in low or "close media platform" in low:
+        return "quit"
+    if "suspender" in low or "sleep" in low:
+        return "sleep"
+    if "apagar" in low or "shut down" in low or "shutdown" in low:
+        return "shutdown"
+    return "notify"
+
+
 class SettingsManager:
     def __init__(self):
         self.app_dir = get_portable_data_dir()
@@ -696,6 +716,7 @@ class SettingsManager:
             "live_from_start": False,
             "loudnorm": False,
             "sub_langs": "Español (España) [es-ES]",
+            "queue_post_action": "notify",
             "ui_preset_name": "Dragon Forge (Obsidiana y Oro)",
             "ui_theme": {}
         }
@@ -739,6 +760,7 @@ class SettingsManager:
 
         base["cookies_browser"] = normalize_cookies_browser(base.get("cookies_browser"))
         base["cookies_file"] = str(base.get("cookies_file") or "").strip()
+        base["queue_post_action"] = normalize_queue_post_action(base.get("queue_post_action"))
 
         self.data = base
         if not os.path.isfile(self.filepath):
@@ -754,6 +776,7 @@ class SettingsManager:
                 merged.update(data)
             merged["cookies_browser"] = normalize_cookies_browser(merged.get("cookies_browser"))
             merged["cookies_file"] = str(merged.get("cookies_file") or "").strip()
+            merged["queue_post_action"] = normalize_queue_post_action(merged.get("queue_post_action"))
             self.data = merged
             tmp_file = self.filepath + ".tmp"
             with open(tmp_file, "w", encoding="utf-8") as f:
@@ -2078,9 +2101,12 @@ def parse_batch_txt_file(filepath: str, max_urls: int = 1000) -> dict:
     result = {
         "filepath": clean_path,
         "valid_urls": [],
+        "valid_items": [],
         "duplicate_count": 0,
         "rejected_items": [],
         "ignored_lines": 0,
+        "comment_lines": 0,
+        "empty_lines": 0,
         "truncated": False,
     }
     if not clean_path or not os.path.isfile(clean_path):
@@ -2094,7 +2120,12 @@ def parse_batch_txt_file(filepath: str, max_urls: int = 1000) -> dict:
             if line_no == 1 and text.startswith("\ufeff"):
                 text = text.lstrip("\ufeff")
             stripped = text.strip()
-            if not stripped or stripped.startswith("#"):
+            if not stripped:
+                result["empty_lines"] += 1
+                result["ignored_lines"] += 1
+                continue
+            if stripped.startswith("#"):
+                result["comment_lines"] += 1
                 result["ignored_lines"] += 1
                 continue
 
@@ -2125,6 +2156,11 @@ def parse_batch_txt_file(filepath: str, max_urls: int = 1000) -> dict:
 
             seen.add(clean_or_reason)
             result["valid_urls"].append(clean_or_reason)
+            result["valid_items"].append({
+                "index": len(result["valid_urls"]),
+                "line": line_no,
+                "url": clean_or_reason,
+            })
 
     return result
 

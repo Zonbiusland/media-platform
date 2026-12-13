@@ -8,7 +8,8 @@ import time
 import pytest
 import yt_dlp
 from PySide6.QtCore import QEventLoop, Qt, QThread, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMessageBox
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QMessageBox
 
 import mpp.core as core_mod
 import mpp.ui as ui_mod
@@ -16,8 +17,10 @@ import mpp.workers as workers_mod
 from mpp.core import (
     DiagnosticEngine,
     QueuePersistenceManager,
+    SettingsManager,
     build_ydl_opts,
     format_batch_naming_template,
+    normalize_queue_post_action,
     parse_batch_txt_file,
 )
 from mpp.workers import BatchImportWorker
@@ -70,7 +73,11 @@ class TestBatchTxtParser:
             "https://www.youtube.com/watch?v=video_dos_02",
             "https://vimeo.com/123456789",
         ]
+        assert [it["url"] for it in parsed["valid_items"]] == parsed["valid_urls"]
+        assert [it["line"] for it in parsed["valid_items"]] == [3, 12, 14]
         assert parsed["duplicate_count"] == 1
+        assert parsed["comment_lines"] == 2
+        assert parsed["empty_lines"] == 1
         assert parsed["ignored_lines"] == 3
         assert len(parsed["rejected_items"]) == 7
 
@@ -319,6 +326,18 @@ class TestMainWindowBatchWorkflow:
 
         app = QApplication.instance() or QApplication([])
         win = ui_mod.MainWindow(check_updates_on_start=False)
+        preview_calls = []
+
+        def _accept_preview(dlg_self):
+            preview_calls.append({
+                "valid": dlg_self.lbl_stat_valid.text(),
+                "queue_rows_before_confirm": win.table_queue.rowCount(),
+            })
+            assert win.table_queue.rowCount() == 0
+            return QDialog.Accepted
+
+        monkeypatch.setattr(ui_mod.BatchImportPreviewDialog, "exec", _accept_preview)
+
         try:
             win.spin_max_concurrent.setValue(1)
             win.import_batch_file()
@@ -329,6 +348,9 @@ class TestMainWindowBatchWorkflow:
                 and all(info["state"] in ("completed", "error") for info in win.task_info.values()),
                 timeout_ms=4000,
             )
+            assert len(preview_calls) == 1
+            assert preview_calls[0]["valid"] == "3"
+            assert preview_calls[0]["queue_rows_before_confirm"] == 0
 
             # Ningún diálogo modal bloqueante debió detener el lote
             assert critical_popups == []
@@ -378,6 +400,174 @@ class TestMainWindowBatchWorkflow:
         finally:
             win._force_quit = True
             win.close()
+            app.processEvents()
+
+    def test_batch_import_preview_cancel_does_not_enqueue_or_download(self, tmp_path, monkeypatch):
+        portable_dir = self._patch_portable(tmp_path, monkeypatch)
+        monkeypatch.setattr(socket, "getaddrinfo", _mock_public_dns)
+
+        u1 = "https://93.184.216.34/preview_one"
+        u2 = "https://93.184.216.34/preview_two"
+        u3 = "https://93.184.216.34/preview_three"
+
+        txt_file = tmp_path / "preview_lote.txt"
+        txt_file.write_text(
+            "# Primer comentario\n"
+            "\n"
+            f"{u1}\n"
+            "linea_invalida_sin_esquema\n"
+            "# Segundo comentario\n"
+            f"{u2}\n"
+            "http://127.0.0.1/blocked_loopback\n"
+            f"{u1}\n"
+            f"{u3}\n",
+            encoding="utf-8",
+        )
+
+        started_workers = []
+
+        class _SpyDownloadWorker(_FakeBatchDownloadWorker):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                started_workers.append(args)
+
+        monkeypatch.setattr(ui_mod, "DownloadWorker", _SpyDownloadWorker)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(txt_file), "Listas (*.txt)"))
+
+        app = QApplication.instance() or QApplication([])
+        win = ui_mod.MainWindow(check_updates_on_start=False)
+        captured = {}
+
+        def _reject_preview(dlg_self):
+            assert win.table_queue.rowCount() == 0
+            assert len(win.task_info) == 0
+            captured["valid"] = dlg_self.lbl_stat_valid.text()
+            captured["duplicates"] = dlg_self.lbl_stat_duplicates.text()
+            captured["ignored"] = dlg_self.lbl_stat_ignored.text()
+            captured["rejected"] = dlg_self.lbl_stat_rejected.text()
+            captured["valid_rows"] = [
+                (
+                    dlg_self.table_valid.item(r, 0).text(),
+                    dlg_self.table_valid.item(r, 1).text(),
+                    dlg_self.table_valid.item(r, 2).text(),
+                )
+                for r in range(dlg_self.table_valid.rowCount())
+            ]
+            captured["rejected_rows"] = [
+                (
+                    dlg_self.table_rejected.item(r, 1).text(),
+                    dlg_self.table_rejected.item(r, 2).text(),
+                )
+                for r in range(dlg_self.table_rejected.rowCount())
+            ]
+            return QDialog.Rejected
+
+        monkeypatch.setattr(ui_mod.BatchImportPreviewDialog, "exec", _reject_preview)
+
+        try:
+            win.import_batch_file()
+            assert _wait_for(
+                lambda: "valid" in captured and win.batch_import_worker is None,
+                timeout_ms=3000,
+            )
+
+            assert captured["valid"] == "3"
+            assert captured["duplicates"] == "1"
+            assert captured["ignored"] == "3"
+            assert captured["rejected"] == "2"
+
+            assert captured["valid_rows"] == [
+                ("[01/03]", "3", u1),
+                ("[02/03]", "6", u2),
+                ("[03/03]", "9", u3),
+            ]
+            rejected_raws = [raw for raw, _reason in captured["rejected_rows"]]
+            assert "linea_invalida_sin_esquema" in rejected_raws
+            assert "http://127.0.0.1/blocked_loopback" in rejected_raws
+
+            assert win.table_queue.rowCount() == 0
+            assert len(win.task_info) == 0
+            assert started_workers == []
+            assert not (portable_dir / "queue.json").exists()
+        finally:
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+
+    def test_queue_post_action_persistence_across_restarts_and_execution(self, tmp_path, monkeypatch):
+        portable_dir = self._patch_portable(tmp_path, monkeypatch)
+
+        assert normalize_queue_post_action("notify") == "notify"
+        assert normalize_queue_post_action("OPEN_DIR") == "open_dir"
+        assert normalize_queue_post_action("Abrir carpeta de descargas automáticamente") == "open_dir"
+        assert normalize_queue_post_action("Close Media Platform") == "quit"
+        assert normalize_queue_post_action("Suspender el equipo (Sleep)") == "sleep"
+        assert normalize_queue_post_action("Shut down computer (60s)") == "shutdown"
+        assert normalize_queue_post_action("desconocido") == "notify"
+
+        app = QApplication.instance() or QApplication([])
+        settings_path = portable_dir / "settings.json"
+
+        # Sesión 1: valor por defecto -> cambiar a 'open_dir' -> debe guardarse al instante en portable_data/settings.json
+        win1 = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            assert win1.combo_post_action.currentData() == "notify"
+            idx_open = win1.combo_post_action.findData("open_dir")
+            assert idx_open >= 0
+            win1.combo_post_action.setCurrentIndex(idx_open)
+            app.processEvents()
+
+            saved_1 = json.loads(settings_path.read_text(encoding="utf-8"))
+            assert saved_1["queue_post_action"] == "open_dir"
+        finally:
+            win1._force_quit = True
+            win1.close()
+            app.processEvents()
+
+        # Sesión 2: restaurar sin tocar el desplegable y volver a cerrar
+        win2 = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            assert win2.combo_post_action.currentData() == "open_dir"
+            assert win2._selected_post_action() == "open_dir"
+        finally:
+            win2._force_quit = True
+            win2.close()
+            app.processEvents()
+
+        # Sesión 3: sigue intacto y se aplica al finalizar la cola; luego cambiar a 'quit'
+        win3 = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            assert win3.combo_post_action.currentData() == "open_dir"
+            opened_urls = []
+            monkeypatch.setattr(QDesktopServices, "openUrl", lambda qurl: opened_urls.append(qurl.toLocalFile()) or True)
+            win3.task_info = {"t1": {"state": "completed", "url": "https://93.184.216.34/ok"}}
+            win3.workers = {}
+            win3._check_post_queue_action()
+            assert len(opened_urls) == 1
+            assert os.path.realpath(opened_urls[0]) == os.path.realpath(win3.download_dir)
+
+            idx_quit = win3.combo_post_action.findData("quit")
+            assert idx_quit >= 0
+            win3.combo_post_action.setCurrentIndex(idx_quit)
+            app.processEvents()
+        finally:
+            win3._force_quit = True
+            win3.close()
+            app.processEvents()
+
+        # Sesión 4: 'quit' persistido y aplicado al terminar la cola
+        win4 = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            assert win4.combo_post_action.currentData() == "quit"
+            quit_calls = []
+            monkeypatch.setattr(win4, "quit_application", lambda: quit_calls.append(True))
+            win4.task_info = {"t2": {"state": "completed", "url": "https://93.184.216.34/ok2"}}
+            win4.workers = {}
+            win4._check_post_queue_action()
+            assert quit_calls == [True]
+        finally:
+            win4._force_quit = True
+            win4.close()
             app.processEvents()
 
     def test_pending_queue_persists_to_queue_json_and_restores_on_restart(self, tmp_path, monkeypatch):

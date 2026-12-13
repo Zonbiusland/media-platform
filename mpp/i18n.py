@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.1) — Gestor de Internacionalización (GPLv3+)
+# Media Platform (Studio Master v1.3.2) — Gestor de Internacionalización (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 import json
 import locale
