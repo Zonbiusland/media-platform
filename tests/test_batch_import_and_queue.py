@@ -614,3 +614,93 @@ class TestMainWindowBatchWorkflow:
             win2._force_quit = True
             win2.close()
             app.processEvents()
+
+    def test_batch_parser_uses_scoped_dns_cache_without_weakening_ssrf(self, tmp_path, monkeypatch):
+        dns_calls = []
+
+        def _counting_dns(host, port, *args, **kwargs):
+            dns_calls.append((host, port))
+            if host == "rebind.evil.test":
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", int(port or 443)))]
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", int(port or 443)))]
+
+        monkeypatch.setattr(socket, "getaddrinfo", _counting_dns)
+
+        lines = [f"https://www.youtube.com/watch?v=vid_{i:03d}" for i in range(40)]
+        lines.append("http://127.0.0.1/blocked_loopback")
+        lines.append("https://rebind.evil.test/internal")
+        lines.append("https://rebind.evil.test/internal2")
+        txt_file = tmp_path / "large_dns.txt"
+        txt_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        parsed = parse_batch_txt_file(str(txt_file))
+        assert len(parsed["valid_urls"]) == 40
+        assert len(parsed["rejected_items"]) == 3
+        # www.youtube.com y rebind.evil.test se resuelven solo una vez cada uno durante el lote
+        assert dns_calls.count(("www.youtube.com", 443)) == 1
+        assert dns_calls.count(("rebind.evil.test", 443)) == 1
+
+        # Al salir del lote, la caché DNS queda limpia (no persiste entre operaciones -> defensa DNS rebinding)
+        assert getattr(core_mod.SecurityGuard._dns_cache_tls, "cache", None) is None
+        ok_after, _ = core_mod.SecurityGuard.validate_url("https://www.youtube.com/watch?v=after_batch")
+        assert ok_after is True
+        assert dns_calls.count(("www.youtube.com", 443)) == 2
+
+    def test_live_progress_reuses_widgets_and_idle_monitors_stay_off(self, tmp_path, monkeypatch):
+        self._patch_portable(tmp_path, monkeypatch)
+        app = QApplication.instance() or QApplication([])
+        win = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            # El monitor de portapapeles desactivado no mantiene el timer corriendo en vacío
+            assert win.chk_clip_monitor.isChecked() is False
+            assert win.clip_timer.isActive() is False
+            win.chk_clip_monitor.setChecked(True)
+            assert win.clip_timer.isActive() is True
+            win.chk_clip_monitor.setChecked(False)
+            assert win.clip_timer.isActive() is False
+
+            # El log inferior está acotado para evitar crecimiento ilimitado de memoria
+            assert win.txt_download_log.document().maximumBlockCount() == 1000
+
+            u1 = "https://93.184.216.34/reuse_1"
+            u2 = "https://93.184.216.34/reuse_2"
+            assert win.add_download_task(u1, auto_process=False, persist=False)
+            assert win.add_download_task(u2, auto_process=False, persist=False)
+
+            tid1 = win.table_queue.item(0, 0).data(Qt.UserRole)
+            tid2 = win.table_queue.item(1, 0).data(Qt.UserRole)
+            holder_before = win.table_queue.cellWidget(0, 4)
+            col3_before = win.table_queue.item(0, 3)
+
+            # Ticks repetidos de progreso reutilizan el mismo holder/badge y el mismo QTableWidgetItem
+            win.on_worker_progress(tid1, 20, "4.2 MB/s", "00:30", "Descargando")
+            holder_tick1 = win.table_queue.cellWidget(0, 4)
+            col3_tick1 = win.table_queue.item(0, 3)
+            assert holder_tick1 is holder_before
+            assert col3_tick1 is col3_before
+            assert col3_tick1.text() == "4.2 MB/s  •  ETA: 00:30"
+            assert win._get_row_progress_bar(0).value() == 20
+
+            win.on_worker_progress(tid1, 65, "8.1 MB/s", "00:08", "Descargando")
+            assert win.table_queue.cellWidget(0, 4) is holder_before
+            assert win.table_queue.item(0, 3) is col3_before
+            assert win._get_row_progress_bar(0).value() == 65
+
+            # Al completar, reconstruye con el botón 'Mostrar archivo' y mantiene texto subyacente vacío
+            win._set_queue_status(0, "Completado", filepath=str(tmp_path / "ok.mp4"))
+            holder_done = win.table_queue.cellWidget(0, 4)
+            assert holder_done is not holder_before
+            assert win.table_queue.item(0, 4).text() == ""
+            badges = [lbl for lbl in holder_done.findChildren(QLabel) if lbl.objectName() == "StatusBadge"]
+            assert len(badges) == 1
+            assert badges[0].property("statusKind") == "completed"
+
+            # Si se elimina la fila 0, el caché de filas se auto-corrige para tid2 (ahora en fila 0)
+            win.table_queue.removeRow(0)
+            assert win._find_row_by_task_id(tid2) == 0
+            assert win._find_row_by_task_id(tid1) == -1
+        finally:
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+

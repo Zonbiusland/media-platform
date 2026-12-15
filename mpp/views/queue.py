@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.2) — Vista de Cola de Transferencias (GPLv3+)
+# Media Platform (Studio Master v1.3.3) — Vista de Cola de Transferencias (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from ..core import *
 from ..themes import *
@@ -161,6 +161,7 @@ def create_queue_progress_bar() -> tuple[QWidget, QProgressBar]:
     pbar._completed_state = False
     pbar.setValue(0)
     lay.addWidget(pbar)
+    holder._pbar = pbar
     return holder, pbar
 
 
@@ -189,22 +190,67 @@ def set_queue_row_status_widget(
     """
     Renderiza la columna 'Estado / Acción' (col 4) con un único badge limpio y sin texto
     superpuesto del QTableWidgetItem subyacente (incluso cuando la fila está seleccionada).
+    Reutiliza el badge existente en caliente para evitar destruir/recrear widgets en cada tick.
     """
     if table is None or row < 0 or row >= table.rowCount():
         return None
 
-    old_widget = table.cellWidget(row, 4)
-    if old_widget is not None:
-        table.removeCellWidget(row, 4)
-        old_widget.deleteLater()
+    norm_text = str(status_text or "")
+    norm_kind = str(kind or "queued")
+    norm_tip = str(tooltip or "")
+    norm_fp = str(filepath or "")
+    norm_dir = str(download_dir or "")
+    sig = (norm_text, norm_kind, norm_tip, norm_fp, norm_dir, on_open_file)
+
+    existing_holder = table.cellWidget(row, 4)
+    existing_item = table.item(row, 4)
+
+    # Camino rápido 1: estado idéntico -> no tocar widgets ni estilos
+    if (
+        existing_holder is not None
+        and getattr(existing_holder, "_status_sig", None) == sig
+        and existing_item is not None
+        and existing_item.text() == ""
+    ):
+        return existing_holder
 
     # Texto visible vacío en el QTableWidgetItem para evitar que Qt pinte un segundo texto detrás del badge
-    item = QTableWidgetItem("")
-    item.setData(Qt.UserRole, str(status_text or ""))
-    item.setData(Qt.UserRole + 1, str(kind or "queued"))
-    if tooltip:
-        item.setToolTip(tooltip)
-    table.setItem(row, 4, item)
+    if existing_item is None:
+        item = QTableWidgetItem("")
+        table.setItem(row, 4, item)
+    else:
+        item = existing_item
+        if item.text() != "":
+            item.setText("")
+    item.setData(Qt.UserRole, norm_text)
+    item.setData(Qt.UserRole + 1, norm_kind)
+    item.setToolTip(norm_tip)
+
+    # Camino rápido 2: actualizar el QLabel del badge in-place cuando no requiere botón 'Mostrar archivo'
+    existing_badge = getattr(existing_holder, "_badge", None) if existing_holder is not None else None
+    if (
+        existing_holder is not None
+        and existing_badge is not None
+        and not getattr(existing_holder, "_has_open_btn", False)
+        and norm_kind != "completed"
+    ):
+        if existing_badge.text() != norm_text:
+            existing_badge.setText(norm_text)
+        if existing_badge.toolTip() != norm_tip:
+            existing_badge.setToolTip(norm_tip)
+        if existing_badge.property("statusKind") != norm_kind:
+            existing_badge.setProperty("statusKind", norm_kind)
+            existing_badge.style().unpolish(existing_badge)
+            existing_badge.style().polish(existing_badge)
+        existing_holder._status_sig = sig
+        needed_w = max(255, existing_holder.sizeHint().width() + 20)
+        if table.columnWidth(4) < needed_w:
+            table.setColumnWidth(4, needed_w)
+        return existing_holder
+
+    if existing_holder is not None:
+        table.removeCellWidget(row, 4)
+        existing_holder.deleteLater()
 
     holder = QWidget()
     holder.setAutoFillBackground(False)
@@ -214,27 +260,28 @@ def set_queue_row_status_widget(
     h_lay.setSpacing(6)
     h_lay.setAlignment(Qt.AlignCenter)
 
-    badge = QLabel(str(status_text or ""))
+    badge = QLabel(norm_text)
     badge.setObjectName("StatusBadge")
-    badge.setProperty("statusKind", str(kind or "queued"))
+    badge.setProperty("statusKind", norm_kind)
     badge.setAlignment(Qt.AlignCenter)
     badge.setFixedHeight(24)
     badge.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-    if tooltip:
-        badge.setToolTip(tooltip)
+    if norm_tip:
+        badge.setToolTip(norm_tip)
     badge.style().unpolish(badge)
     badge.style().polish(badge)
     h_lay.addWidget(badge)
 
-    if kind == "completed":
+    has_open_btn = (norm_kind == "completed")
+    if has_open_btn:
         btn_open_item = QPushButton(tr("queue.btn_open_item_folder"))
         btn_open_item.setObjectName("CompactActionBtn")
         btn_open_item.setCursor(Qt.PointingHandCursor)
         btn_open_item.setFixedHeight(26)
         btn_open_item.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         btn_open_item.setToolTip(tr("queue.btn_open_item_folder_tip"))
-        target_fp = filepath
-        target_dir = download_dir
+        target_fp = norm_fp
+        target_dir = norm_dir
         if callable(on_open_file):
             btn_open_item.clicked.connect(lambda _c=False, fp=target_fp: on_open_file(fp))
         else:
@@ -242,6 +289,10 @@ def set_queue_row_status_widget(
                 lambda _c=False, fp=target_fp, dd=target_dir: SecurityGuard.reveal_in_explorer(fp, dd)
             )
         h_lay.addWidget(btn_open_item)
+
+    holder._badge = badge
+    holder._has_open_btn = has_open_btn
+    holder._status_sig = sig
 
     table.setCellWidget(row, 4, holder)
     needed_w = max(255, holder.sizeHint().width() + 20)
@@ -398,6 +449,7 @@ def build_queue_view(win) -> QWidget:
 
     win.txt_download_log = QTextEdit()
     win.txt_download_log.setReadOnly(True)
+    win.txt_download_log.document().setMaximumBlockCount(1000)
     win.txt_download_log.setMinimumHeight(95)
     win.txt_download_log.setMaximumHeight(130)
     win.txt_download_log.setPlaceholderText(tr("queue.log_placeholder"))

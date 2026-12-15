@@ -996,7 +996,6 @@ class DownloadWorker(ManagedWorker):
             else:
                 done_msg = "Completado"
             self.finished_signal.emit(self.task_id, True, done_msg, meta)
-            gc.collect()
         except Exception as e:
             msg = str(e)
             self.cleanup_partials()

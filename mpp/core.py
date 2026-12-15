@@ -55,6 +55,7 @@ import subprocess
 import urllib.error
 import urllib.request
 import urllib.parse
+from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import urlparse, urljoin
 
@@ -331,7 +332,7 @@ class EngineHotSwapManager:
             try:
                 req = urllib.request.Request(
                     "https://pypi.org/pypi/yt-dlp/json",
-                    headers={"User-Agent": "MediaPlatform/1.3.2"}
+                    headers={"User-Agent": "MediaPlatform/1.3.3"}
                 )
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     data = json.loads(resp.read(5 * 1024 * 1024).decode("utf-8"))
@@ -353,7 +354,7 @@ class EngineHotSwapManager:
                 if len(expected_sha256) != 64 or not all(c in "0123456789abcdef" for c in expected_sha256):
                     return False, "PyPI no proporcionó un hash SHA-256 válido para verificar el paquete."
 
-                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.3.2"})
+                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.3.3"})
                 hasher = hashlib.sha256()
                 downloaded = 0
                 with urllib.request.urlopen(req_whl, timeout=25) as resp_whl, open(tmp_whl, "wb") as out_f:
@@ -503,7 +504,7 @@ class EngineHotSwapManager:
             curr_ver = str(getattr(yt_dlp.version, "__version__", "") or "").strip()
             req = urllib.request.Request(
                 "https://pypi.org/pypi/yt-dlp/json",
-                headers={"User-Agent": "MediaPlatform/1.3.2"}
+                headers={"User-Agent": "MediaPlatform/1.3.3"}
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
@@ -876,6 +877,23 @@ class SecurityGuard:
 
         return None
 
+    _dns_cache_tls = threading.local()
+
+    @classmethod
+    @contextmanager
+    def scoped_dns_cache(cls):
+        """
+        Activa una caché DNS efímera por hilo para operaciones por lotes (parseo .txt,
+        restauración queue.json, pegado múltiple). Se limpia automáticamente al salir para
+        mantener intacta la defensa anti-SSRF / DNS-rebinding entre operaciones.
+        """
+        prev_cache = getattr(cls._dns_cache_tls, "cache", None)
+        cls._dns_cache_tls.cache = {} if prev_cache is None else prev_cache
+        try:
+            yield cls._dns_cache_tls.cache
+        finally:
+            cls._dns_cache_tls.cache = prev_cache
+
     @classmethod
     def validate_url(cls, raw_url: str) -> tuple[bool, str]:
         url = str(raw_url or "").strip()
@@ -913,21 +931,40 @@ class SecurityGuard:
             return True, url
 
         # Si es un dominio, resolver mediante socket.getaddrinfo y verificar que todas las IPs sean globales
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        dns_cache = getattr(cls._dns_cache_tls, "cache", None)
+        cache_key = (host, port)
+        if dns_cache is not None and cache_key in dns_cache:
+            ok_dns, err_dns = dns_cache[cache_key]
+            if not ok_dns:
+                return False, err_dns
+            return True, url
+
         try:
-            port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
             addr_info = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
             for _fam, _type, _proto, _canon, sockaddr in addr_info:
                 raw_ip = str(sockaddr[0]).split("%")[0]
                 resolved_ip = ipaddress.ip_address(raw_ip)
                 if cls._is_forbidden_ip(resolved_ip):
-                    return False, f"Dominio bloqueado por seguridad: resuelve a IP interna ({resolved_ip})."
+                    err_msg = f"Dominio bloqueado por seguridad: resuelve a IP interna ({resolved_ip})."
+                    if dns_cache is not None:
+                        dns_cache[cache_key] = (False, err_msg)
+                    return False, err_msg
         except socket.gaierror:
             # Si no hay conectividad DNS en el entorno actual, permitir solo dominios públicos bien formados
             if "." not in host:
-                return False, "Nombre de host interno sin dominio público bloqueado."
+                err_msg = "Nombre de host interno sin dominio público bloqueado."
+                if dns_cache is not None:
+                    dns_cache[cache_key] = (False, err_msg)
+                return False, err_msg
         except ValueError:
-            return False, "Dirección de red no válida."
+            err_msg = "Dirección de red no válida."
+            if dns_cache is not None:
+                dns_cache[cache_key] = (False, err_msg)
+            return False, err_msg
 
+        if dns_cache is not None:
+            dns_cache[cache_key] = (True, "")
         return True, url
 
     @classmethod
@@ -1333,13 +1370,24 @@ class DatabaseManager:
         if self._mem_conn is not None:
             return self._mem_conn
         conn = sqlite3.connect(self.db_path, timeout=10)
-        conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA temp_store=MEMORY;")
         return conn
 
+    @contextmanager
+    def _connection(self):
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            if self._mem_conn is None:
+                conn.close()
+
     def _init_db(self):
-        with self._connect() as conn:
+        with self._connection() as conn:
+            if self._mem_conn is None:
+                conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS downloads (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1366,7 +1414,7 @@ class DatabaseManager:
         vid = str(video_id or "").strip()
         if not vid:
             return None
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.row_factory = sqlite3.Row
             if platform:
                 rows = conn.execute(
@@ -1388,7 +1436,7 @@ class DatabaseManager:
     def add_record(self, meta):
         if self.privacy_mode or not isinstance(meta, dict) or meta.get("_already_in_db"):
             return
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("""
                 INSERT INTO downloads (
                     video_id, title, channel, platform, resolution, fps, hdr,
@@ -1411,7 +1459,7 @@ class DatabaseManager:
             ))
 
     def search_library(self, query=""):
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.row_factory = sqlite3.Row
             if query:
                 escaped = str(query).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -1425,11 +1473,24 @@ class DatabaseManager:
             return [dict(r) for r in rows]
 
     def delete_record(self, record_id):
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("DELETE FROM downloads WHERE id = ?", (record_id,))
 
+    def delete_records(self, record_ids) -> int:
+        ids = [rid for rid in (record_ids or []) if rid is not None]
+        if not ids:
+            return 0
+        deleted = 0
+        with self._connection() as conn:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                cur = conn.execute(f"DELETE FROM downloads WHERE id IN ({placeholders})", chunk)
+                deleted += max(0, int(cur.rowcount or 0))
+        return deleted
+
     def clear_history(self):
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("DELETE FROM downloads")
 
 
@@ -2114,7 +2175,7 @@ def parse_batch_txt_file(filepath: str, max_urls: int = 1000) -> dict:
 
     seen = set()
     limit = max(1, int(max_urls or 1000))
-    with open(clean_path, "r", encoding="utf-8", errors="replace") as f:
+    with open(clean_path, "r", encoding="utf-8", errors="replace") as f, SecurityGuard.scoped_dns_cache():
         for line_no, raw_line in enumerate(f, start=1):
             text = raw_line
             if line_no == 1 and text.startswith("\ufeff"):
@@ -2127,6 +2188,10 @@ def parse_batch_txt_file(filepath: str, max_urls: int = 1000) -> dict:
             if stripped.startswith("#"):
                 result["comment_lines"] += 1
                 result["ignored_lines"] += 1
+                continue
+
+            if stripped in seen:
+                result["duplicate_count"] += 1
                 continue
 
             if not SecurityGuard.is_url(stripped):
@@ -2246,25 +2311,26 @@ class QueuePersistenceManager:
 
         restored = []
         seen = set()
-        for entry in raw_items:
-            if not isinstance(entry, dict):
-                continue
-            raw_url = str(entry.get("url") or "").strip()
-            if not raw_url or raw_url in seen:
-                continue
-            ok, clean_url = SecurityGuard.validate_url(raw_url)
-            if not ok or clean_url in seen:
-                continue
-            seen.add(clean_url)
-            restored_item = {
-                "url": clean_url,
-                "state": "queued",
-                "config": self._sanitize_config_for_json(entry.get("config")),
-            }
-            for opt_k in ("batch_id", "batch_index", "batch_total", "batch_pad", "display_title"):
-                if entry.get(opt_k) is not None:
-                    restored_item[opt_k] = entry[opt_k]
-            restored.append(restored_item)
+        with SecurityGuard.scoped_dns_cache():
+            for entry in raw_items:
+                if not isinstance(entry, dict):
+                    continue
+                raw_url = str(entry.get("url") or "").strip()
+                if not raw_url or raw_url in seen:
+                    continue
+                ok, clean_url = SecurityGuard.validate_url(raw_url)
+                if not ok or clean_url in seen:
+                    continue
+                seen.add(clean_url)
+                restored_item = {
+                    "url": clean_url,
+                    "state": "queued",
+                    "config": self._sanitize_config_for_json(entry.get("config")),
+                }
+                for opt_k in ("batch_id", "batch_index", "batch_total", "batch_pad", "display_title"):
+                    if entry.get(opt_k) is not None:
+                        restored_item[opt_k] = entry[opt_k]
+                restored.append(restored_item)
         return restored
 
     def clear(self) -> bool:

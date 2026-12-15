@@ -74,3 +74,26 @@ class TestDatabaseManagerIsolated:
             "platform": "YouTube",
         })
         assert db.search_library() == []
+
+    def test_batch_delete_records_single_transaction(self, tmp_path):
+        db_file = tmp_path / "batch_del.db"
+        db = DatabaseManager(privacy_mode=False, db_path=str(db_file))
+        for idx in range(5):
+            db.add_record({
+                "video_id": f"v_{idx}",
+                "title": f"Item {idx}",
+                "channel": "Chan",
+                "platform": "Web",
+            })
+
+        rows = db.search_library()
+        assert len(rows) == 5
+        ids_to_delete = [rows[0]["id"], rows[2]["id"], rows[4]["id"]]
+        deleted = db.delete_records(ids_to_delete)
+        assert deleted == 3
+
+        remaining = db.search_library()
+        assert len(remaining) == 2
+        assert {r["id"] for r in remaining} == {rows[1]["id"], rows[3]["id"]}
+        assert db.delete_records([]) == 0
+

@@ -1,17 +1,17 @@
-# Media Platform — Studio Master v1.3.2 (Dragon Forge)
+# Media Platform — Studio Master v1.3.3 (Dragon Forge)
 
-[![Version: v1.3.2](https://img.shields.io/badge/Version-v1.3.2-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
+[![Version: v1.3.3](https://img.shields.io/badge/Version-v1.3.3-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-red.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![PySide6](https://img.shields.io/badge/UI-PySide6%20(LGPLv3)-green.svg)](https://wiki.qt.io/Qt_for_Python)
 
-> **[English](#english-documentation-v132)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v132)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
+> **[English](#english-documentation-v133)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v133)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
 
 ---
 
-## English Documentation (v1.3.2)
+## English Documentation (v1.3.3)
 
-**Media Platform v1.3.2 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, resilient batch downloading, and lossless post-processing.
+**Media Platform v1.3.3 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, resilient batch downloading, and lossless post-processing.
 
 ### 1. Key Features
 
@@ -95,7 +95,7 @@ media-platform/
 ├── descargador_definitivo.pyw               # Entry point & SSL/PATH/plugin bootstrap
 ├── locales/                                 # External JSON catalogs (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py                          # Package exports & version (1.3.2)
+│   ├── __init__.py                          # Package exports & version (1.3.3)
 │   ├── core.py                              # Settings, build_ydl_opts, batch parser, queue store, SecurityGuard, SQLite, FFmpeg
 │   ├── workers.py                           # Async QThread workers (yt-dlp, BatchImportWorker, SmartSponsor, FFmpeg)
 │   ├── themes.py                            # Dragon Forge / ergonomic QSS & asset loader
@@ -103,7 +103,7 @@ media-platform/
 │   ├── ui.py                                # MainWindow, preview dialog & controller logic
 │   ├── assets/                              # Dragon Forge visual assets
 │   └── views/                               # Modular UI tabs (capturer, queue, library, ffmpeg_lab, settings)
-└── tests/                                   # Automated pytest suite (88 tests)
+└── tests/                                   # Automated pytest suite (91 tests)
     ├── test_batch_import_and_queue.py       # Batch .txt preview/import, anti-SSRF, post-action & queue.json persistence
     ├── test_cookies_and_youtube_opts.py     # Cookie priority, EJS/YouTube clients, BOM, Windows filenames & resilience
     ├── test_database.py                     # SQLite WAL & strict privacy mode
@@ -125,9 +125,9 @@ media-platform/
 
 ---
 
-## Documentación en Español (v1.3.2)
+## Documentación en Español (v1.3.3)
 
-**Media Platform v1.3.2 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube, descarga por lotes resiliente y posprocesado sin pérdida.
+**Media Platform v1.3.3 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube, descarga por lotes resiliente y posprocesado sin pérdida.
 
 ### 1. Características principales
 
@@ -211,7 +211,7 @@ media-platform/
 ├── descargador_definitivo.pyw               # Punto de entrada y arranque SSL/PATH/plugins
 ├── locales/                                 # Catálogos JSON externos (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py                          # Exportación del paquete y versión (1.3.2)
+│   ├── __init__.py                          # Exportación del paquete y versión (1.3.3)
 │   ├── core.py                              # Ajustes, build_ydl_opts, parser lotes, queue.json, SecurityGuard, SQLite, FFmpeg
 │   ├── workers.py                           # Hilos QThread (yt-dlp, BatchImportWorker, SmartSponsor, FFmpeg)
 │   ├── themes.py                            # Temas Dragon Forge / ergonómicos y carga de activos
@@ -219,7 +219,7 @@ media-platform/
 │   ├── ui.py                                # MainWindow, diálogo vista previa y coordinador UI
 │   ├── assets/                              # Activos visuales Dragon Forge
 │   └── views/                               # Vistas modulares (capturer, queue, library, ffmpeg_lab, settings)
-└── tests/                                   # Suite automatizada pytest (88 tests)
+└── tests/                                   # Suite automatizada pytest (91 tests)
     ├── test_batch_import_and_queue.py       # Vista previa/importación .txt, anti-SSRF, acción post-cola y queue.json
     ├── test_cookies_and_youtube_opts.py     # Prioridad cookies, EJS/YouTube, BOM, nombres Windows y resiliencia
     ├── test_database.py                     # SQLite WAL y modo privacidad estricta
