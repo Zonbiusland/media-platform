@@ -332,7 +332,7 @@ class EngineHotSwapManager:
             try:
                 req = urllib.request.Request(
                     "https://pypi.org/pypi/yt-dlp/json",
-                    headers={"User-Agent": "MediaPlatform/1.3.3"}
+                    headers={"User-Agent": "MediaPlatform/1.4.0"}
                 )
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     data = json.loads(resp.read(5 * 1024 * 1024).decode("utf-8"))
@@ -354,7 +354,7 @@ class EngineHotSwapManager:
                 if len(expected_sha256) != 64 or not all(c in "0123456789abcdef" for c in expected_sha256):
                     return False, "PyPI no proporcionó un hash SHA-256 válido para verificar el paquete."
 
-                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.3.3"})
+                req_whl = urllib.request.Request(wheel_url, headers={"User-Agent": "MediaPlatform/1.4.0"})
                 hasher = hashlib.sha256()
                 downloaded = 0
                 with urllib.request.urlopen(req_whl, timeout=25) as resp_whl, open(tmp_whl, "wb") as out_f:
@@ -504,7 +504,7 @@ class EngineHotSwapManager:
             curr_ver = str(getattr(yt_dlp.version, "__version__", "") or "").strip()
             req = urllib.request.Request(
                 "https://pypi.org/pypi/yt-dlp/json",
-                headers={"User-Agent": "MediaPlatform/1.3.3"}
+                headers={"User-Agent": "MediaPlatform/1.4.0"}
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
@@ -2228,6 +2228,41 @@ def parse_batch_txt_file(filepath: str, max_urls: int = 1000) -> dict:
             })
 
     return result
+
+
+def format_failed_batch_txt(failed_items: list[dict]) -> str:
+    """
+    Formatea una lista de tareas fallidas en texto UTF-8 compatible con parse_batch_txt_file(),
+    incluyendo comentarios '#' con el diagnóstico de cada enlace fallido.
+    """
+    unique_entries = []
+    seen = set()
+    for entry in failed_items or []:
+        if not isinstance(entry, dict):
+            continue
+        url = str(entry.get("url") or "").strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        unique_entries.append(entry)
+
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lines = [
+        f"# Media Platform — Enlaces fallidos exportados ({ts})",
+        f"# Total: {len(unique_entries)} enlace(s) listo(s) para reimportar con 'Importar lista (.txt)'",
+        "",
+    ]
+    for entry in unique_entries:
+        cause = " ".join(str(entry.get("cause") or "").split())
+        title = " ".join(str(entry.get("title") or "").split())
+        url = str(entry.get("url") or "").strip()
+        if title and title != url:
+            lines.append(f"# {title[:140]}")
+        if cause:
+            lines.append(f"# Motivo: {cause[:200]}")
+        lines.append(url)
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 class QueuePersistenceManager:

@@ -7,7 +7,7 @@ import time
 
 import pytest
 import yt_dlp
-from PySide6.QtCore import QEventLoop, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEventLoop, QMimeData, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QMessageBox
 
@@ -20,6 +20,7 @@ from mpp.core import (
     SettingsManager,
     build_ydl_opts,
     format_batch_naming_template,
+    format_failed_batch_txt,
     normalize_queue_post_action,
     parse_batch_txt_file,
 )
@@ -703,4 +704,219 @@ class TestMainWindowBatchWorkflow:
             win._force_quit = True
             win.close()
             app.processEvents()
+
+    def test_batch_preview_checkboxes_filter_and_partial_enqueue(self, tmp_path, monkeypatch):
+        self._patch_portable(tmp_path, monkeypatch)
+        monkeypatch.setattr(socket, "getaddrinfo", _mock_public_dns)
+
+        u1 = "https://93.184.216.34/video_one"
+        u2 = "https://93.184.216.34/video_two"
+        u3 = "https://93.184.216.34/video_three"
+
+        txt_file = tmp_path / "seleccion.txt"
+        txt_file.write_text(f"{u1}\n{u2}\n{u3}\n", encoding="utf-8")
+
+        _FakeBatchDownloadWorker.outcomes_by_url = {
+            u1: (True, "Completado", {"title": "Uno", "filepath": "", "resolution": "1080p", "sha256": "a", "filesize_mb": 1.0, "platform": "Web", "url": u1}),
+            u3: (True, "Completado", {"title": "Tres", "filepath": "", "resolution": "1080p", "sha256": "c", "filesize_mb": 1.0, "platform": "Web", "url": u3}),
+        }
+        monkeypatch.setattr(ui_mod, "DownloadWorker", _FakeBatchDownloadWorker)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(txt_file), "Listas (*.txt)"))
+
+        app = QApplication.instance() or QApplication([])
+        win = ui_mod.MainWindow(check_updates_on_start=False)
+        preview_checks = {}
+
+        def _filter_and_uncheck_second(dlg_self):
+            # Filtrar por 'video_two' oculta las otras dos filas
+            dlg_self.input_filter.setText("video_two")
+            preview_checks["hidden_while_filtered"] = [
+                dlg_self.table_valid.isRowHidden(r) for r in range(dlg_self.table_valid.rowCount())
+            ]
+            # Desmarcar todos estando filtrado desmarca solo la fila visible (u2)
+            dlg_self.btn_select_none.click()
+            dlg_self.input_filter.setText("")
+            preview_checks["selected_after_uncheck"] = dlg_self.get_selected_urls()
+            preview_checks["confirm_text"] = dlg_self.btn_confirm.text()
+            preview_checks["confirm_enabled"] = dlg_self.btn_confirm.isEnabled()
+            return QDialog.Accepted
+
+        monkeypatch.setattr(ui_mod.BatchImportPreviewDialog, "exec", _filter_and_uncheck_second)
+
+        try:
+            win.import_batch_file()
+            assert _wait_for(
+                lambda: len(win.task_info) == 2
+                and all(info["state"] == "completed" for info in win.task_info.values()),
+                timeout_ms=4000,
+            )
+
+            assert preview_checks["hidden_while_filtered"] == [True, False, True]
+            assert preview_checks["selected_after_uncheck"] == [u1, u3]
+            assert "(2)" in preview_checks["confirm_text"]
+            assert preview_checks["confirm_enabled"] is True
+
+            queued_urls = [info["url"] for info in win.task_info.values()]
+            assert queued_urls == [u1, u3]
+            assert u2 not in queued_urls
+            assert win.table_queue.item(0, 0).text() == "[01/02] Uno"
+            assert win.table_queue.item(1, 0).text() == "[02/02] Tres"
+        finally:
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+
+    def test_retry_failed_and_export_failed_roundtrip(self, tmp_path, monkeypatch):
+        self._patch_portable(tmp_path, monkeypatch)
+        monkeypatch.setattr(socket, "getaddrinfo", _mock_public_dns)
+
+        u_ok = "https://93.184.216.34/ok_item"
+        u_err1 = "https://93.184.216.34/err_drm"
+        u_err2 = "https://93.184.216.34/err_timeout"
+
+        _FakeBatchDownloadWorker.outcomes_by_url = {
+            u_ok: (True, "Completado", {"title": "OK Video", "filepath": "", "resolution": "1080p", "sha256": "1", "filesize_mb": 2.0, "platform": "Web", "url": u_ok}),
+            u_err1: (False, "ERROR: This video is DRM protected", {}),
+            u_err2: (False, "urlopen error [Errno 110] Connection timed out", {}),
+        }
+        monkeypatch.setattr(ui_mod, "DownloadWorker", _FakeBatchDownloadWorker)
+        monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: None)
+
+        info_popups = []
+        monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text, *a: info_popups.append((title, text)))
+
+        export_target = tmp_path / "mis_fallidos.txt"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(export_target), "Listas (*.txt)"))
+
+        app = QApplication.instance() or QApplication([])
+        win = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            assert hasattr(win, "btn_retry_failed_q")
+            assert hasattr(win, "btn_export_failed_q")
+
+            win.spin_max_concurrent.setValue(1)
+            for idx, u in enumerate((u_ok, u_err1, u_err2), start=1):
+                win.add_download_task(
+                    u,
+                    batch_meta={"batch_id": "lot_f", "batch_index": idx, "batch_total": 3, "batch_pad": 2},
+                    auto_process=False,
+                    persist=False,
+                )
+            win._process_queue_pool()
+
+            assert _wait_for(
+                lambda: len(win.task_info) == 3
+                and all(info["state"] in ("completed", "error") for info in win.task_info.values()),
+                timeout_ms=4000,
+            )
+
+            # 1) Exportar fallidos a .txt y comprobar ida y vuelta con parse_batch_txt_file
+            saved_path = win.export_failed_tasks()
+            assert saved_path == str(export_target)
+            assert export_target.is_file()
+            exported_text = export_target.read_text(encoding="utf-8")
+            assert "# Motivo:" in exported_text
+            assert u_err1 in exported_text
+            assert u_err2 in exported_text
+            assert u_ok not in exported_text
+
+            reparsed = parse_batch_txt_file(str(export_target))
+            assert reparsed["valid_urls"] == [u_err1, u_err2]
+            assert reparsed["rejected_items"] == []
+
+            # 2) Reintentar todos los fallidos en un clic -> ahora ambos completan
+            _FakeBatchDownloadWorker.outcomes_by_url[u_err1] = (
+                True, "Completado", {"title": "Recuperado 1", "filepath": "", "resolution": "1080p", "sha256": "2", "filesize_mb": 3.0, "platform": "Web", "url": u_err1}
+            )
+            _FakeBatchDownloadWorker.outcomes_by_url[u_err2] = (
+                True, "Completado", {"title": "Recuperado 2", "filepath": "", "resolution": "1080p", "sha256": "3", "filesize_mb": 4.0, "platform": "Web", "url": u_err2}
+            )
+            retried = win.retry_failed_tasks()
+            assert retried == 2
+
+            assert _wait_for(
+                lambda: all(info["state"] == "completed" for info in win.task_info.values()),
+                timeout_ms=4000,
+            )
+
+            # 3) Sin tareas fallidas, tanto reintentar como exportar avisan sin errores
+            assert win.retry_failed_tasks() == 0
+            assert win.export_failed_tasks() == ""
+            assert len(info_popups) >= 3
+        finally:
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+
+    def test_smart_drag_and_drop_routes_txt_media_and_web_urls(self, tmp_path, monkeypatch):
+        self._patch_portable(tmp_path, monkeypatch)
+
+        txt_file = tmp_path / "dropped_list.txt"
+        txt_file.write_text("https://93.184.216.34/a\n", encoding="utf-8")
+
+        mp4_file = tmp_path / "clip_local.mp4"
+        mp4_file.write_bytes(b"fake_mp4_header")
+
+        class _FakeDropEvent:
+            def __init__(self, mime: QMimeData):
+                self._mime = mime
+                self.accepted = False
+
+            def mimeData(self):
+                return self._mime
+
+            def acceptProposedAction(self):
+                self.accepted = True
+
+        app = QApplication.instance() or QApplication([])
+        win = ui_mod.MainWindow(check_updates_on_start=False)
+        try:
+            batch_paths = []
+            ffmpeg_paths = []
+            analyzed = []
+            monkeypatch.setattr(win, "_start_batch_import_path", lambda p: batch_paths.append(p))
+            monkeypatch.setattr(win, "_load_ffmpeg_input_path", lambda p: ffmpeg_paths.append(p))
+            monkeypatch.setattr(win, "analyze_url", lambda: analyzed.append(win.url_input.text()))
+
+            # 1) Soltar .txt -> inicia flujo de importación por lotes
+            mime_txt = QMimeData()
+            mime_txt.setUrls([QUrl.fromLocalFile(str(txt_file))])
+            ev_txt = _FakeDropEvent(mime_txt)
+            win.dropEvent(ev_txt)
+            assert ev_txt.accepted is True
+            assert batch_paths == [str(txt_file)]
+            assert ffmpeg_paths == []
+            assert analyzed == []
+
+            # 2) Soltar .mp4 local -> cambia a Laboratorio FFmpeg (índice 3) y carga FFprobe
+            mime_mp4 = QMimeData()
+            mime_mp4.setUrls([QUrl.fromLocalFile(str(mp4_file))])
+            ev_mp4 = _FakeDropEvent(mime_mp4)
+            win.dropEvent(ev_mp4)
+            assert ev_mp4.accepted is True
+            assert win.nav_list.currentRow() == 3
+            assert ffmpeg_paths == [str(mp4_file)]
+
+            # 3) Soltar URL web -> rellena url_input y analiza
+            web_url = "https://www.youtube.com/watch?v=dropTest123"
+            mime_url = QMimeData()
+            mime_url.setUrls([QUrl(web_url)])
+            ev_url = _FakeDropEvent(mime_url)
+            win.dropEvent(ev_url)
+            assert ev_url.accepted is True
+            assert analyzed == [web_url]
+
+            # 4) Prueba unitaria directa de format_failed_batch_txt (dedup + limpieza de saltos)
+            formatted = format_failed_batch_txt([
+                {"url": "https://93.184.216.34/f1", "title": "T1\ncon salto", "cause": "Error\nde red"},
+                {"url": "https://93.184.216.34/f1", "title": "Dup", "cause": "Dup"},
+            ])
+            assert formatted.count("https://93.184.216.34/f1") == 1
+            assert "# T1 con salto" in formatted
+            assert "# Motivo: Error de red" in formatted
+        finally:
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+
 

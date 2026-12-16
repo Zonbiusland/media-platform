@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.3) — Ventana Principal y Coordinador UI (GPLv3+)
+# Media Platform (Studio Master v1.4.0) — Ventana Principal y Coordinador UI (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from .core import *
 from .i18n import *
@@ -246,9 +246,32 @@ class BatchImportPreviewDialog(QDialog):
             stats_bar.addWidget(t_frame, stretch=1)
         layout.addLayout(stats_bar)
 
+        self.selected_urls = list(self.valid_urls)
+
         self.lbl_valid_title = QLabel(tr("batch_preview.valid_list_title", count=len(self.valid_urls)))
         self.lbl_valid_title.setObjectName("SubCardTitle")
         layout.addWidget(self.lbl_valid_title)
+
+        filter_bar = QHBoxLayout()
+        filter_bar.setSpacing(8)
+        self.input_filter = QLineEdit()
+        self.input_filter.setPlaceholderText(tr("batch_preview.filter_placeholder"))
+        self.input_filter.setMinimumHeight(32)
+        self.input_filter.textChanged.connect(self._filter_rows)
+        filter_bar.addWidget(self.input_filter, stretch=1)
+
+        self.btn_select_all = QPushButton(tr("selection.btn_all"))
+        self.btn_select_all.setObjectName("CompactActionBtn")
+        self.btn_select_all.setMinimumHeight(32)
+        self.btn_select_all.clicked.connect(lambda: self._set_all_checked(True))
+        filter_bar.addWidget(self.btn_select_all)
+
+        self.btn_select_none = QPushButton(tr("selection.btn_none"))
+        self.btn_select_none.setObjectName("CompactActionBtn")
+        self.btn_select_none.setMinimumHeight(32)
+        self.btn_select_none.clicked.connect(lambda: self._set_all_checked(False))
+        filter_bar.addWidget(self.btn_select_none)
+        layout.addLayout(filter_bar)
 
         self.table_valid = QTableWidget(0, 3)
         self.table_valid.setHorizontalHeaderLabels([
@@ -276,6 +299,9 @@ class BatchImportPreviewDialog(QDialog):
                 url_str = str(entry.get("url") or "")
 
                 it_ord = QTableWidgetItem(f"[{idx_val:0{pad}d}/{total:0{pad}d}]")
+                it_ord.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                it_ord.setCheckState(Qt.Checked)
+                it_ord.setData(Qt.UserRole, url_str)
                 it_ord.setTextAlignment(Qt.AlignCenter)
                 it_line = QTableWidgetItem(str(line_no) if line_no is not None else "—")
                 it_line.setTextAlignment(Qt.AlignCenter)
@@ -288,6 +314,7 @@ class BatchImportPreviewDialog(QDialog):
         finally:
             self.table_valid.setUpdatesEnabled(True)
 
+        self.table_valid.itemChanged.connect(self._on_valid_item_changed)
         layout.addWidget(self.table_valid, stretch=2)
 
         self.lbl_rejected_title = QLabel(
@@ -352,14 +379,64 @@ class BatchImportPreviewDialog(QDialog):
         self.btn_confirm.setMinimumHeight(36)
         self.btn_confirm.setObjectName("AccentButton")
         self.btn_confirm.setEnabled(bool(self.valid_urls))
-        self.btn_confirm.clicked.connect(self.accept)
+        self.btn_confirm.clicked.connect(self._confirm)
         bottom_bar.addWidget(self.btn_confirm)
 
         layout.addLayout(bottom_bar)
 
+    def _filter_rows(self, text: str):
+        q = str(text or "").strip().lower()
+        for r in range(self.table_valid.rowCount()):
+            url_txt = (self.table_valid.item(r, 2).text() if self.table_valid.item(r, 2) else "").lower()
+            line_txt = (self.table_valid.item(r, 1).text() if self.table_valid.item(r, 1) else "").lower()
+            self.table_valid.setRowHidden(r, bool(q and q not in url_txt and q not in line_txt))
+
+    def _set_all_checked(self, state: bool):
+        chk = Qt.Checked if state else Qt.Unchecked
+        self.table_valid.blockSignals(True)
+        try:
+            for r in range(self.table_valid.rowCount()):
+                if not self.table_valid.isRowHidden(r):
+                    item = self.table_valid.item(r, 0)
+                    if item is not None:
+                        item.setCheckState(chk)
+        finally:
+            self.table_valid.blockSignals(False)
+        self._update_confirm_state()
+
+    def _on_valid_item_changed(self, item: QTableWidgetItem):
+        if item is not None and item.column() == 0:
+            self._update_confirm_state()
+
+    def get_selected_urls(self) -> list[str]:
+        urls = []
+        for r in range(self.table_valid.rowCount()):
+            item = self.table_valid.item(r, 0)
+            if item is not None and item.checkState() == Qt.Checked:
+                u = item.data(Qt.UserRole)
+                if not u and self.table_valid.item(r, 2) is not None:
+                    u = self.table_valid.item(r, 2).text()
+                if u:
+                    urls.append(str(u))
+        return urls
+
+    def _update_confirm_state(self):
+        selected = self.get_selected_urls()
+        self.selected_urls = selected
+        self.btn_confirm.setText(tr("batch_preview.btn_confirm", count=len(selected)))
+        self.btn_confirm.setEnabled(bool(selected))
+
+    def _confirm(self):
+        urls = self.get_selected_urls()
+        if not urls:
+            QMessageBox.warning(self, tr("dialog.notice_title"), tr("selection.warn_empty"))
+            return
+        self.selected_urls = urls
+        self.accept()
+
 
 class MainWindow(QMainWindow):
-    APP_VERSION = "1.3.3"
+    APP_VERSION = "1.4.0"
 
     PAGE_META_KEYS = [
         ("capture", "nav.capture", "nav.capture_desc"),
@@ -555,15 +632,74 @@ class MainWindow(QMainWindow):
         self.tray.hide()
         event.accept()
 
+    FFMPEG_DROP_EXTS = {
+        ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts", ".flv", ".wmv",
+        ".mp3", ".flac", ".m4a", ".opus", ".wav", ".ogg", ".aac",
+    }
+
     def dragEnterEvent(self, event):
         if event.mimeData().hasText() or event.mimeData().hasUrls():
             event.acceptProposedAction()
 
+    def _handle_dropped_local_file(self, filepath: str) -> bool:
+        clean_path = str(filepath or "").strip()
+        if not clean_path or not os.path.isfile(clean_path):
+            return False
+        ext = os.path.splitext(clean_path)[1].lower()
+        if ext == ".txt":
+            if not self._is_qthread_running(getattr(self, "batch_import_worker", None)):
+                self._start_batch_import_path(clean_path)
+            return True
+        if ext in self.FFMPEG_DROP_EXTS:
+            if hasattr(self, "nav_list") and self.nav_list is not None:
+                self.nav_list.setCurrentRow(3)
+            self._load_ffmpeg_input_path(clean_path)
+            return True
+        return False
+
     def dropEvent(self, event):
-        text = event.mimeData().text().strip()
+        mime = event.mimeData()
+        if mime.hasUrls():
+            local_files = []
+            web_urls = []
+            for qurl in mime.urls():
+                if qurl.isLocalFile():
+                    lp = qurl.toLocalFile()
+                    if lp and os.path.isfile(lp):
+                        local_files.append(lp)
+                else:
+                    s_url = qurl.toString().strip()
+                    if SecurityGuard.is_url(s_url):
+                        web_urls.append(s_url)
+
+            # Prioridad 1: archivo .txt -> flujo de importación por lotes con vista previa
+            for lp in local_files:
+                if os.path.splitext(lp)[1].lower() == ".txt":
+                    self._handle_dropped_local_file(lp)
+                    event.acceptProposedAction()
+                    return
+
+            # Prioridad 2: archivo de vídeo/audio local -> Laboratorio FFmpeg + FFprobe
+            for lp in local_files:
+                if self._handle_dropped_local_file(lp):
+                    event.acceptProposedAction()
+                    return
+
+            # Prioridad 3: enlace(s) HTTP/HTTPS arrastrados desde el navegador
+            if web_urls:
+                self.url_input.setText(web_urls[0])
+                self.analyze_url()
+                event.acceptProposedAction()
+                return
+
+        text = mime.text().strip()
         if text:
+            if self._handle_dropped_local_file(text):
+                event.acceptProposedAction()
+                return
             self.url_input.setText(text)
             self.analyze_url()
+            event.acceptProposedAction()
 
     def _sync_clipboard_monitor(self, enabled: bool):
         timer = getattr(self, "clip_timer", None)
@@ -732,6 +868,12 @@ class MainWindow(QMainWindow):
             self.btn_pause_q.setText(tr("queue.btn_pause"))
             self.btn_resume_q.setText(tr("queue.btn_resume"))
             self.btn_retry_q.setText(tr("queue.btn_retry"))
+            if hasattr(self, "btn_retry_failed_q") and self.btn_retry_failed_q is not None:
+                self.btn_retry_failed_q.setText(tr("queue.btn_retry_failed"))
+                self.btn_retry_failed_q.setToolTip(tr("queue.btn_retry_failed_tip"))
+            if hasattr(self, "btn_export_failed_q") and self.btn_export_failed_q is not None:
+                self.btn_export_failed_q.setText(tr("queue.btn_export_failed"))
+                self.btn_export_failed_q.setToolTip(tr("queue.btn_export_failed_tip"))
             if hasattr(self, "btn_force_redownload_q") and self.btn_force_redownload_q is not None:
                 self.btn_force_redownload_q.setText(tr("queue.btn_force_redownload"))
                 self.btn_force_redownload_q.setToolTip(tr("queue.btn_force_redownload_tip"))
@@ -2154,9 +2296,13 @@ class MainWindow(QMainWindow):
         self._persist_pending_queue()
         self._process_queue_pool()
 
-    def _requeue_selected_tasks(self, force_overwrite: bool = False):
+    def _requeue_task_ids(self, task_ids: list[str], force_overwrite: bool = False) -> int:
+        ids = list(task_ids or [])
+        if not ids:
+            return 0
         live_cfg = self._current_config()
-        for tid in self._selected_task_ids():
+        requeued = 0
+        for tid in ids:
             w = self.workers.get(tid)
             if w and w.isRunning():
                 continue
@@ -2187,14 +2333,112 @@ class MainWindow(QMainWindow):
                     self._set_pbar_value(pbar, 0)
                     self._set_queue_cell_text(row, 3, tr("status.waiting"), tooltip="")
                     self._set_queue_status(row, tr("status.queued"))
-        self._persist_pending_queue()
-        self._process_queue_pool()
+                requeued += 1
+        if requeued > 0:
+            self._persist_pending_queue()
+            self._process_queue_pool()
+        return requeued
+
+    def _requeue_selected_tasks(self, force_overwrite: bool = False):
+        self._requeue_task_ids(self._selected_task_ids(), force_overwrite=force_overwrite)
 
     def retry_selected(self):
         self._requeue_selected_tasks(force_overwrite=False)
 
     def force_redownload_selected(self):
         self._requeue_selected_tasks(force_overwrite=True)
+
+    def _collect_failed_tasks_in_order(self) -> list[tuple[str, dict]]:
+        """Devuelve todas las tareas con estado 'error' respetando el orden visual de la cola."""
+        failed = []
+        seen = set()
+        for row in range(self.table_queue.rowCount()):
+            item = self.table_queue.item(row, 0)
+            if not item:
+                continue
+            tid = item.data(Qt.UserRole)
+            if not tid or tid in seen:
+                continue
+            info = self.task_info.get(tid)
+            w = self.workers.get(tid)
+            if info and info.get("state") == "error" and (not w or not w.isRunning()):
+                seen.add(tid)
+                failed.append((tid, info))
+        for tid, info in self.task_info.items():
+            if tid in seen:
+                continue
+            w = self.workers.get(tid)
+            if info and info.get("state") == "error" and (not w or not w.isRunning()):
+                seen.add(tid)
+                failed.append((tid, info))
+        return failed
+
+    def retry_failed_tasks(self) -> int:
+        """Reencola de una vez todas las tareas fallidas de la cola sin seleccionarlas manualmente."""
+        failed = self._collect_failed_tasks_in_order()
+        if not failed:
+            QMessageBox.information(self, tr("dialog.notice_title"), tr("queue.no_failed_tasks"))
+            return 0
+        count = self._requeue_task_ids([tid for tid, _ in failed], force_overwrite=False)
+        if count > 0:
+            self.append_download_log(f"[Cola] Reencoladas {count} tarea(s) fallida(s) para reintentar.")
+        return count
+
+    def export_failed_tasks(self) -> str:
+        """Exporta los enlaces fallidos y su diagnóstico a un .txt UTF-8 listo para reimportar."""
+        failed = self._collect_failed_tasks_in_order()
+        if not failed:
+            QMessageBox.information(self, tr("dialog.notice_title"), tr("queue.no_failed_tasks"))
+            return ""
+
+        default_path = os.path.join(self.download_dir or get_default_download_dir(), "fallidos_media_platform.txt")
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("dialog.export_failed_title"),
+            default_path,
+            tr("dialog.import_batch_filter"),
+        )
+        if not path:
+            return ""
+        if not os.path.splitext(path)[1]:
+            path += ".txt"
+
+        payload_items = []
+        for tid, info in failed:
+            row = self._find_row_by_task_id(tid)
+            title = ""
+            if row >= 0 and self.table_queue.item(row, 0) is not None:
+                title = self.table_queue.item(row, 0).text().strip()
+            diag = info.get("diagnostic") or {}
+            cause = str(diag.get("cause") or diag.get("raw") or "").strip()
+            payload_items.append({
+                "url": str(info.get("url") or "").strip(),
+                "title": title,
+                "cause": cause,
+            })
+
+        content = format_failed_batch_txt(payload_items)
+        try:
+            parent_dir = os.path.dirname(os.path.abspath(path))
+            if parent_dir:
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            self.append_download_log(f"[Cola] Exportados {len(payload_items)} enlace(s) fallido(s) a: {path}")
+            QMessageBox.information(
+                self,
+                tr("dialog.completed_title"),
+                tr("dialog.export_failed_done", count=len(payload_items), path=path),
+            )
+            return path
+        except Exception as exc:
+            self.append_download_log(f"[Cola] Error exportando fallidos: {exc}")
+            QMessageBox.warning(
+                self,
+                tr("dialog.notice_title"),
+                tr("dialog.export_failed_err", err=exc),
+            )
+            return ""
 
     def remove_selected_from_queue(self):
         task_ids = self._selected_task_ids()
@@ -2265,6 +2509,8 @@ class MainWindow(QMainWindow):
         act_pause = QAction(tr("queue.btn_pause"), self)
         act_resume = QAction(tr("queue.btn_resume"), self)
         act_retry = QAction(tr("queue.btn_retry"), self)
+        act_retry_failed = QAction(tr("queue.btn_retry_failed"), self)
+        act_export_failed = QAction(tr("queue.btn_export_failed"), self)
         act_force_redownload = QAction(tr("queue.btn_force_redownload"), self)
         act_cancel = QAction(tr("queue.btn_cancel"), self)
         act_remove = QAction(tr("queue.btn_remove"), self)
@@ -2272,6 +2518,8 @@ class MainWindow(QMainWindow):
         act_pause.triggered.connect(self.pause_selected)
         act_resume.triggered.connect(self.resume_selected)
         act_retry.triggered.connect(self.retry_selected)
+        act_retry_failed.triggered.connect(self.retry_failed_tasks)
+        act_export_failed.triggered.connect(self.export_failed_tasks)
         act_force_redownload.triggered.connect(self.force_redownload_selected)
         act_cancel.triggered.connect(self.cancel_selected)
         act_remove.triggered.connect(self.remove_selected_from_queue)
@@ -2280,6 +2528,9 @@ class MainWindow(QMainWindow):
         menu.addAction(act_resume)
         menu.addAction(act_retry)
         menu.addAction(act_force_redownload)
+        menu.addSeparator()
+        menu.addAction(act_retry_failed)
+        menu.addAction(act_export_failed)
         menu.addSeparator()
         menu.addAction(act_cancel)
         menu.addAction(act_remove)
@@ -2349,10 +2600,17 @@ class MainWindow(QMainWindow):
             )
             return
 
+        chosen_urls = preview_dlg.get_selected_urls()
+        if not chosen_urls:
+            self.append_download_log(
+                f"[Lote .txt] Importación de '{src_name}' sin enlaces seleccionados."
+            )
+            return
+
         _log_rejected_items()
 
         batch_id = uuid.uuid4().hex
-        total = len(valid_urls)
+        total = len(chosen_urls)
         pad = max(2, len(str(total)))
         base_cfg = self._current_config()
         active_urls = {
@@ -2364,7 +2622,7 @@ class MainWindow(QMainWindow):
         added = 0
         self.table_queue.setUpdatesEnabled(False)
         try:
-            for idx, u in enumerate(valid_urls, start=1):
+            for idx, u in enumerate(chosen_urls, start=1):
                 item_cfg = dict(base_cfg)
                 item_cfg["batch_index"] = idx
                 item_cfg["batch_pad"] = pad
@@ -2502,19 +2760,28 @@ class MainWindow(QMainWindow):
         self.db.clear_history()
         self.refresh_library()
 
+    def _load_ffmpeg_input_path(self, path: str):
+        clean_path = str(path or "").strip()
+        if not clean_path or not os.path.isfile(clean_path):
+            return
+        self.input_ff_in.setText(clean_path)
+        self.txt_ffprobe.setPlainText(
+            f"Analizando pistas y calculando hash SHA-256 en segundo plano...\nArchivo: {clean_path}"
+        )
+        if self._is_qthread_running(getattr(self, "probe_worker", None)):
+            self.probe_worker.wait(300)
+        worker = ProbeWorker(clean_path)
+        self.probe_worker = worker
+        worker.finished_signal.connect(self.on_probe_done)
+        worker.error_signal.connect(lambda err: self.txt_ffprobe.setPlainText(f"Error al inspeccionar archivo:\n{err}"))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
     def select_ffmpeg_input(self):
         path, _ = QFileDialog.getOpenFileName(self, tr("dialog.select_media_title"))
         if not path:
             return
-        self.input_ff_in.setText(path)
-        self.txt_ffprobe.setPlainText(f"Analizando pistas y calculando hash SHA-256 en segundo plano...\nArchivo: {path}")
-        if getattr(self, "probe_worker", None) and self.probe_worker.isRunning():
-            self.probe_worker.wait(300)
-        self.probe_worker = ProbeWorker(path)
-        self.probe_worker.finished_signal.connect(self.on_probe_done)
-        self.probe_worker.error_signal.connect(lambda err: self.txt_ffprobe.setPlainText(f"Error al inspeccionar archivo:\n{err}"))
-        self.probe_worker.finished.connect(self.probe_worker.deleteLater)
-        self.probe_worker.start()
+        self._load_ffmpeg_input_path(path)
 
     def on_probe_done(self, path: str, dur: float, sha: str, info: dict):
         header = f"Archivo  : {path}\nDuración : {dur:.1f} seg\nSHA-256  : {sha}\n" + ("-" * 65) + "\n"

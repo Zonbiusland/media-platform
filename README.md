@@ -1,17 +1,17 @@
-# Media Platform — Studio Master v1.3.3 (Dragon Forge)
+# Media Platform — Studio Master v1.4.0 (Dragon Forge)
 
-[![Version: v1.3.3](https://img.shields.io/badge/Version-v1.3.3-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
+[![Version: v1.4.0](https://img.shields.io/badge/Version-v1.4.0-brightgreen.svg)](https://github.com/Zonbiusland/media-platform/releases)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-red.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![PySide6](https://img.shields.io/badge/UI-PySide6%20(LGPLv3)-green.svg)](https://wiki.qt.io/Qt_for_Python)
 
-> **[English](#english-documentation-v133)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v133)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
+> **[English](#english-documentation-v140)** • **[Español](#documentaci%C3%B3n-en-espa%C3%B1ol-v140)** • **[GitHub Repository](https://github.com/Zonbiusland/media-platform)**
 
 ---
 
-## English Documentation (v1.3.3)
+## English Documentation (v1.4.0)
 
-**Media Platform v1.3.3 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, resilient batch downloading, and lossless post-processing.
+**Media Platform v1.4.0 ("Dragon Forge")** is a free, open-source (`GPL-3.0-or-later`), self-contained portable desktop media workstation for Windows and GNU/Linux focused on privacy, security, reliability on modern YouTube streams, resilient batch downloading, and lossless post-processing.
 
 ### 1. Key Features
 
@@ -22,11 +22,11 @@
   * Strict mutual exclusion between external `cookies.txt` and browser cookies (when a valid `cookies.txt` is configured, the browser selector is visually disabled and `cookiesfrombrowser` is never passed; selecting `Ninguno` persists `""`).
   * Automatic UTF-8 BOM sanitization for `cookies.txt` and privacy-safe YouTube session validation (`LOGIN_INFO`/`SAPISID`) logged in the queue console.
   * YouTube 2026+ support with `remote_components=["ejs:github"]`, `js_runtimes={"deno": {}, "node": {}}`, and compatible `player_client=["tv", "web_safari", "web"]`.
-* **Batch `.txt` Import (Preview & Confirmation), Resilient Queue & Persistence (`portable_data/queue.json` & `settings.json`):**
-  * **Import list (.txt)** button available both in the top capture bar and in the Transfer Queue, running off the UI thread (`BatchImportWorker`).
-  * Reads UTF-8 (`errors="replace"`), strips BOM/whitespace, ignores blank lines and `#` comments, deduplicates preserving original order, and validates every URL through `SecurityGuard` anti-SSRF filtering.
-  * Shows a **preview & confirmation dialog** (`BatchImportPreviewDialog`) summarizing valid URLs, skipped duplicates, ignored comments/blank lines, and invalid/blocked entries together with the detected order before anything is enqueued or downloaded; cancelling leaves the queue untouched.
-  * Enqueues each link independently, displaying batch progress in the queue UI (`[02/09]`) while keeping clean output filenames on disk (`windowsfilenames=True`, no numeric prefix). If any item fails (DRM, unsupported URL, local block, network error), it marks that row with its specific diagnostic and continues automatically with the next queued item without blocking popups.
+* **Batch `.txt` Import (Interactive Preview), Smart Drag & Drop & Queue Recovery (`portable_data/queue.json` & `settings.json`):**
+  * **Import list (.txt)** button available in both the top capture bar and the Transfer Queue, plus **Smart Drag & Drop**: dropping a `.txt` launches the batch import preview off the UI thread (`BatchImportWorker`), dropping a local video/audio file opens **FFmpeg Lab** with automatic FFprobe inspection, and dropping web links analyzes them immediately.
+  * Reads UTF-8 (`errors="replace"`), strips BOM/whitespace, ignores blank lines and `#` comments, deduplicates preserving original order, and validates every URL through `SecurityGuard` anti-SSRF filtering (with a per-operation ephemeral DNS cache).
+  * Shows an interactive **preview & confirmation dialog** (`BatchImportPreviewDialog`) summarizing valid URLs, skipped duplicates, ignored comments/blank lines, and invalid/blocked entries — complete with checkboxes, live search filter, and *Select all / Deselect all* controls before anything is enqueued or downloaded.
+  * Enqueues each link independently, displaying batch progress in the queue UI (`[02/09]`) while keeping clean output filenames on disk (`windowsfilenames=True`, no numeric prefix). Includes one-click **Retry failed** and **Export failed (.txt)** (with `#` diagnostic comments, ready to re-import) in both the queue toolbar and right-click context menu.
   * Atomically persists pending items in `portable_data/queue.json` and immediately saves the selected **"When all queue downloads finish"** action (`queue_post_action`) in `portable_data/settings.json` so both survive restarts.
 * **Resilient Fragmented Downloads & Windows Path Safety:**
   * Built-in resilience for long YouTube VODs and livestreams: `skip_unavailable_fragments=True`, `retries=15`, `fragment_retries=15`, `file_access_retries=5`, and automatic `concurrent_fragment_downloads=1` when using YouTube cookies to prevent mid-stream `403` / fragment failures.
@@ -95,7 +95,7 @@ media-platform/
 ├── descargador_definitivo.pyw               # Entry point & SSL/PATH/plugin bootstrap
 ├── locales/                                 # External JSON catalogs (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py                          # Package exports & version (1.3.3)
+│   ├── __init__.py                          # Package exports & version (1.4.0)
 │   ├── core.py                              # Settings, build_ydl_opts, batch parser, queue store, SecurityGuard, SQLite, FFmpeg
 │   ├── workers.py                           # Async QThread workers (yt-dlp, BatchImportWorker, SmartSponsor, FFmpeg)
 │   ├── themes.py                            # Dragon Forge / ergonomic QSS & asset loader
@@ -103,7 +103,7 @@ media-platform/
 │   ├── ui.py                                # MainWindow, preview dialog & controller logic
 │   ├── assets/                              # Dragon Forge visual assets
 │   └── views/                               # Modular UI tabs (capturer, queue, library, ffmpeg_lab, settings)
-└── tests/                                   # Automated pytest suite (91 tests)
+└── tests/                                   # Automated pytest suite (94 tests)
     ├── test_batch_import_and_queue.py       # Batch .txt preview/import, anti-SSRF, post-action & queue.json persistence
     ├── test_cookies_and_youtube_opts.py     # Cookie priority, EJS/YouTube clients, BOM, Windows filenames & resilience
     ├── test_database.py                     # SQLite WAL & strict privacy mode
@@ -125,9 +125,9 @@ media-platform/
 
 ---
 
-## Documentación en Español (v1.3.3)
+## Documentación en Español (v1.4.0)
 
-**Media Platform v1.3.3 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube, descarga por lotes resiliente y posprocesado sin pérdida.
+**Media Platform v1.4.0 ("Dragon Forge")** es una estación multimedia libre (`GPL-3.0-or-later`), portable y autocontenida para Windows y GNU/Linux, diseñada con foco en privacidad, seguridad, fiabilidad en descargas modernas de YouTube, descarga por lotes resiliente y posprocesado sin pérdida.
 
 ### 1. Características principales
 
@@ -138,11 +138,11 @@ media-platform/
   * Exclusión mutua estricta entre `cookies.txt` y navegador: al cargar un `cookies.txt` válido se deshabilita visualmente el desplegable de navegador y nunca se envía `cookiesfrombrowser`; al seleccionar `Ninguno` se guarda `""`.
   * Limpieza automática de BOM UTF-8 en `cookies.txt` y comprobación segura de sesión YouTube (`LOGIN_INFO`/`SAPISID`) visible en el registro de la cola.
   * Compatibilidad YouTube 2026+ con `remote_components=["ejs:github"]`, `js_runtimes={"deno": {}, "node": {}}` y `player_client=["tv", "web_safari", "web"]`.
-* **Importación por lotes `.txt` (vista previa y confirmación), cola resiliente y persistencia (`portable_data/queue.json` y `settings.json`):**
-  * Botón **Importar lista (.txt)** disponible tanto en la barra superior de captura como en la **Cola de Transferencias**, ejecutado en segundo plano (`BatchImportWorker`) sin bloquear la UI.
-  * Lee UTF-8 (`errors="replace"`), limpia BOM/espacios, ignora líneas vacías y comentarios `#`, elimina duplicados conservando el orden original y valida cada URL mediante `SecurityGuard` (anti-SSRF).
-  * Abre un **diálogo de vista previa y confirmación** (`BatchImportPreviewDialog`) con el recuento de URLs válidas, duplicados omitidos, comentarios/líneas vacías e inválidas/bloqueadas junto al orden detectado antes de encolar o descargar; si se cancela, no se añade nada.
-  * Encola cada enlace de forma independiente mostrando el progreso del lote en la cola (`[02/09]`), manteniendo nombres de archivo limpios en disco sin prefijos numéricos (`windowsfilenames=True`). Si un ítem falla (DRM, URL no soportada, bloqueo local o error de red), marca su diagnóstico específico en la fila/log y continúa automáticamente con el resto de la cola sin diálogos bloqueantes.
+* **Importación por lotes `.txt` (vista previa interactiva), Drag & Drop inteligente y recuperación de cola (`portable_data/queue.json` y `settings.json`):**
+  * Botón **Importar lista (.txt)** en la barra superior de captura y en la **Cola de Transferencias**, más **Drag & Drop inteligente**: soltar un `.txt` lanza la vista previa por lotes en segundo plano (`BatchImportWorker`), soltar un vídeo/audio local abre **Laboratorio FFmpeg** con inspección FFprobe automática y soltar enlaces web los analiza al instante.
+  * Lee UTF-8 (`errors="replace"`), limpia BOM/espacios, ignora líneas vacías y comentarios `#`, elimina duplicados conservando el orden original y valida cada URL mediante `SecurityGuard` (anti-SSRF con caché DNS efímera por operación).
+  * Abre un **diálogo interactivo de vista previa y confirmación** (`BatchImportPreviewDialog`) con recuento de URLs válidas, duplicados omitidos, comentarios/líneas vacías e inválidas/bloqueadas, junto con casillas por enlace, filtro en vivo y botones *Marcar todos / Desmarcar todos* antes de encolar o descargar.
+  * Encola cada enlace de forma independiente mostrando el progreso del lote en la cola (`[02/09]`), manteniendo nombres de archivo limpios en disco sin prefijos numéricos (`windowsfilenames=True`). Incluye botones y acciones de menú contextual para **Reintentar fallidos** y **Exportar fallidos (.txt)** (con comentarios `#` de diagnóstico listos para reimportar).
   * Guarda atómicamente los ítems pendientes en `portable_data/queue.json` y persiste al instante en `portable_data/settings.json` la acción seleccionada en **"Al finalizar todas las descargas de la cola"** (`queue_post_action`), restaurándola tras cada reinicio.
 * **Resiliencia en directos/VODs largos y nombres seguros en Windows:**
   * Opciones de resiliencia integradas: `skip_unavailable_fragments=True`, `retries=15`, `fragment_retries=15`, `file_access_retries=5` y limitación automática a `concurrent_fragment_downloads=1` cuando se usan cookies de YouTube para evitar bloqueos `403` o caídas a mitad de descarga.
@@ -211,7 +211,7 @@ media-platform/
 ├── descargador_definitivo.pyw               # Punto de entrada y arranque SSL/PATH/plugins
 ├── locales/                                 # Catálogos JSON externos (en.json, es.json)
 ├── mpp/
-│   ├── __init__.py                          # Exportación del paquete y versión (1.3.3)
+│   ├── __init__.py                          # Exportación del paquete y versión (1.4.0)
 │   ├── core.py                              # Ajustes, build_ydl_opts, parser lotes, queue.json, SecurityGuard, SQLite, FFmpeg
 │   ├── workers.py                           # Hilos QThread (yt-dlp, BatchImportWorker, SmartSponsor, FFmpeg)
 │   ├── themes.py                            # Temas Dragon Forge / ergonómicos y carga de activos
@@ -219,7 +219,7 @@ media-platform/
 │   ├── ui.py                                # MainWindow, diálogo vista previa y coordinador UI
 │   ├── assets/                              # Activos visuales Dragon Forge
 │   └── views/                               # Vistas modulares (capturer, queue, library, ffmpeg_lab, settings)
-└── tests/                                   # Suite automatizada pytest (91 tests)
+└── tests/                                   # Suite automatizada pytest (94 tests)
     ├── test_batch_import_and_queue.py       # Vista previa/importación .txt, anti-SSRF, acción post-cola y queue.json
     ├── test_cookies_and_youtube_opts.py     # Prioridad cookies, EJS/YouTube, BOM, nombres Windows y resiliencia
     ├── test_database.py                     # SQLite WAL y modo privacidad estricta

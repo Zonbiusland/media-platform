@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Media Platform (Studio Master v1.3.3) — Vista de Cola de Transferencias (GPLv3+)
+# Media Platform (Studio Master v1.4.0) — Vista de Cola de Transferencias (GPLv3+)
 # Este archivo es software libre distribuido bajo la licencia GNU GPL v3.0 o posterior.
 from ..core import *
 from ..themes import *
@@ -335,24 +335,50 @@ def build_queue_view(win) -> QWidget:
     )
     win.queue_card.setProperty("headerSummary", True)
 
-    toolbar = QHBoxLayout()
-    toolbar.setSpacing(6)
+    batch_toolbar = QHBoxLayout()
+    batch_toolbar.setSpacing(6)
 
     win.btn_import_txt = QPushButton(tr("queue.btn_import_txt"))
     win.btn_import_txt.setObjectName("CompactActionBtn")
     win.btn_import_txt.setMinimumHeight(32)
     win.btn_import_txt.setToolTip(tr("queue.btn_import_txt_tip"))
     win.btn_import_txt.clicked.connect(win.import_batch_file)
-    toolbar.addWidget(win.btn_import_txt)
+    batch_toolbar.addWidget(win.btn_import_txt)
 
     win.btn_import_clip = QPushButton(tr("queue.btn_paste_batch"))
     win.btn_import_clip.setObjectName("CompactActionBtn")
     win.btn_import_clip.setMinimumHeight(32)
     win.btn_import_clip.setToolTip("Encola múltiples enlaces copiados en el portapapeles")
     win.btn_import_clip.clicked.connect(win.import_from_clipboard)
-    toolbar.addWidget(win.btn_import_clip)
+    batch_toolbar.addWidget(win.btn_import_clip)
 
-    toolbar.addStretch()
+    win.btn_export_failed_q = QPushButton(tr("queue.btn_export_failed"))
+    win.btn_export_failed_q.setObjectName("CompactActionBtn")
+    win.btn_export_failed_q.setMinimumHeight(32)
+    win.btn_export_failed_q.setToolTip(tr("queue.btn_export_failed_tip"))
+    win.btn_export_failed_q.clicked.connect(win.export_failed_tasks)
+    batch_toolbar.addWidget(win.btn_export_failed_q)
+
+    batch_toolbar.addStretch()
+
+    win.btn_retry_failed_q = QPushButton(tr("queue.btn_retry_failed"))
+    win.btn_retry_failed_q.setObjectName("CompactActionBtn")
+    win.btn_retry_failed_q.setMinimumHeight(32)
+    win.btn_retry_failed_q.setToolTip(tr("queue.btn_retry_failed_tip"))
+    win.btn_retry_failed_q.clicked.connect(win.retry_failed_tasks)
+    batch_toolbar.addWidget(win.btn_retry_failed_q)
+
+    win.btn_clear_inactive_q = QPushButton(tr("queue.btn_clear_inactive"))
+    win.btn_clear_inactive_q.setObjectName("CompactActionBtn")
+    win.btn_clear_inactive_q.setMinimumHeight(32)
+    win.btn_clear_inactive_q.setToolTip("Retira de la tabla todas las tareas completadas, canceladas o con error")
+    win.btn_clear_inactive_q.clicked.connect(win.clear_inactive_queue)
+    batch_toolbar.addWidget(win.btn_clear_inactive_q)
+
+    win.queue_card.main_layout.addLayout(batch_toolbar)
+
+    toolbar = QHBoxLayout()
+    toolbar.setSpacing(6)
 
     win.btn_pause_q = QPushButton(tr("queue.btn_pause"))
     win.btn_pause_q.setObjectName("CompactActionBtn")
@@ -396,12 +422,7 @@ def build_queue_view(win) -> QWidget:
     win.btn_remove_q.clicked.connect(win.remove_selected_from_queue)
     toolbar.addWidget(win.btn_remove_q)
 
-    win.btn_clear_inactive_q = QPushButton(tr("queue.btn_clear_inactive"))
-    win.btn_clear_inactive_q.setObjectName("CompactActionBtn")
-    win.btn_clear_inactive_q.setMinimumHeight(32)
-    win.btn_clear_inactive_q.setToolTip("Retira de la tabla todas las tareas completadas, canceladas o con error")
-    win.btn_clear_inactive_q.clicked.connect(win.clear_inactive_queue)
-    toolbar.addWidget(win.btn_clear_inactive_q)
+    toolbar.addStretch()
 
     win.queue_card.main_layout.addLayout(toolbar)
 
